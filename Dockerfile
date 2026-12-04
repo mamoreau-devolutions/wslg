@@ -335,6 +335,16 @@ RUN /usr/bin/meson --prefix=${PREFIX} build \
 
 RUN /work/debuginfo/strip_debuginfo.sh "WSLGd" "/work/debuginfo/WSLGd.list"
 
+# Build the Rust compositor (Smithay and IronRDP), which WSLGd runs instead of Weston when
+# WSLG_USE_RUST_COMPOSITOR is set. Both are git dependencies pinned in Cargo.lock.
+RUN tdnf install -y curl && \
+    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | \
+        sh -s -- -y --profile minimal --default-toolchain 1.94.1
+COPY compositor /work/compositor
+WORKDIR /work/compositor
+RUN CC=cc CXX=c++ /root/.cargo/bin/cargo build --release --locked && \
+    install -D -m 755 target/release/wslg-compositor ${DESTDIR}${PREFIX}/bin/wslg-compositor
+
 # Gather debuginfo to a tar file. strip_debuginfo.sh above already
 # populated /work/build/debuginfo with per-binary .debug files; this
 # is a no-op for SYSTEMDISTRO_DEBUG_BUILD builds because nothing was

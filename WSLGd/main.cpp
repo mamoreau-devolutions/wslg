@@ -44,6 +44,13 @@ constexpr auto c_westonRdpdesktopShell = "desktop-shell";
 constexpr auto c_rdpRailFile = "wslg.rdp";
 constexpr auto c_rdpDesktopFile = "wslg_desktop.rdp";
 
+// Windows path of IronRDP's ironrdp-agent.exe. When set, it replaces mstsc/msrdc as the RDP client.
+constexpr auto c_ironrdpAgentPathEnv = "WSLG_IRONRDP_AGENT_PATH";
+constexpr auto c_ironrdpAgentEndpoint = "wslg";
+// Windows path of IronRDP's ironrdp-viewer.exe. When set, it replaces mstsc/msrdc as the RDP client,
+// showing each Linux window as a window of its own, as msrdc does.
+constexpr auto c_ironrdpViewerPathEnv = "WSLG_IRONRDP_VIEWER_PATH";
+
 void LogPrint(int level, const char *func, int line, const char *fmt, ...) noexcept
 {
     std::array<char, 128> buffer;
@@ -414,15 +421,22 @@ try {
         westonArgs += gdbServerPort;
         westonArgs += " ";
     }
-    westonArgs += "/usr/bin/weston ";
-    westonArgs += "--backend=rdp-backend.so --modules=wslgd-notify.so --xwayland ";
-    westonArgs += westonSocketOption;
-    westonArgs += " ";
-    westonArgs += westonShellOption;
-    westonArgs += " ";
-    westonArgs += westonLogFileOption;
-    westonArgs += " ";
-    westonArgs += westonLoggerOption;
+    if (GetEnvBool("WSLG_USE_RUST_COMPOSITOR", false)) {
+        // The Rust compositor (Smithay and IronRDP) takes the same Wayland socket, vsock listener
+        // and ready notification as Weston; it logs to stderr.
+        westonArgs += "/usr/bin/wslg-compositor --xwayland ";
+        westonArgs += westonSocketOption;
+    } else {
+        westonArgs += "/usr/bin/weston ";
+        westonArgs += "--backend=rdp-backend.so --modules=wslgd-notify.so --xwayland ";
+        westonArgs += westonSocketOption;
+        westonArgs += " ";
+        westonArgs += westonShellOption;
+        westonArgs += " ";
+        westonArgs += westonLogFileOption;
+        westonArgs += " ";
+        westonArgs += westonLoggerOption;
+    }
 
     // Launch weston.
     // N.B. Additional capabilities are needed to setns to the mount namespace of the user distro.
@@ -480,13 +494,15 @@ try {
         rdpClientExePath /= MSTSC_EXE;
     }
 
-    std::string wslDvcPlugin;
+    std::string wslDvcPluginName;
     if (GetEnvBool("WSLG_USE_WSLDVC_PRIVATE", false))
-        wslDvcPlugin = "/plugin:WSLDVC_PRIVATE";
+        wslDvcPluginName = "WSLDVC_PRIVATE";
     else if (isWslInstallPathEnvPresent)
-        wslDvcPlugin = "/plugin:WSLDVC_PACKAGE";
+        wslDvcPluginName = "WSLDVC_PACKAGE";
     else
-        wslDvcPlugin = "/plugin:WSLDVC";
+        wslDvcPluginName = "WSLDVC";
+    std::string wslDvcPlugin("/plugin:");
+    wslDvcPlugin += wslDvcPluginName;
 
     std::string rdpFilePathArg(wslInstallPath);
     rdpFilePathArg += "\\"; // Windows-style path
@@ -495,18 +511,75 @@ try {
     else 
         rdpFilePathArg += c_rdpRailFile;
 
-    monitor.LaunchProcess(std::vector<std::string>{
-        "/init",
-        std::move(rdpClientExePath),
-        basename(rdpClientExePath.c_str()),
-        "/wslg", // set wslg option first so following parameters are parsed in context of wslg.
-        "/silent", // then set silent option before anything-else.
-        std::move(remote),
-        std::move(serviceId),
-        std::move(wslDvcPlugin),
-        std::move(sharedMemoryObPath),
-        std::move(rdpFilePathArg)
-    });
+    auto ironrdpViewerPath = getenv(c_ironrdpViewerPathEnv);
+    auto ironrdpAgentPath = getenv(c_ironrdpAgentPathEnv);
+    if (ironrdpViewerPath && *ironrdpViewerPath) {
+        // The viewer runs as long as the session, as msrdc does; the .rdp file selects RemoteApp
+        // mode and the hvsocket transport. It loads the WSLDVC plugin by its registered name.
+        std::filesystem::path viewerExePath = TranslateWindowsPath(ironrdpViewerPath);
+        std::string viewerExeName = viewerExePath.filename();
+        std::vector<std::string> viewerArgs{
+            "/init",
+            viewerExePath,
+            std::move(viewerExeName),
+            vmId,
+            "--rdp-file", rdpFilePathArg,
+            "--prop", "hvsocketserviceid:s:" + ToServiceId(address.svm_port),
+            "--prop", "ironrdp_optionaladdin:s:" + wslDvcPluginName,
+        };
+        if (GetEnvBool("WSLG_USE_RUST_COMPOSITOR", false)) {
+            // The Rust compositor types Unicode input, so text from the Windows input method
+            // (accents, CJK, emoji) reaches Linux apps; Weston ignores Unicode input.
+            viewerArgs.emplace_back("--prop");
+            viewerArgs.emplace_back("ironrdp_localime:i:1");
+        }
+        if (isSharedMemoryMounted) {
+            // As msrdc's /wslgsharedmemorypath: the viewer presents windows from the pool sections
+            // the compositor shares; without it, they come through the graphics pipeline.
+            viewerArgs.emplace_back("--wslg-shared-memory-path");
+            viewerArgs.emplace_back(sharedMemoryObDirectoryPath);
+        }
+        monitor.LaunchProcess(std::move(viewerArgs));
+    } else if (ironrdpAgentPath && *ironrdpAgentPath) {
+        // `connect --wait` runs as long as the session, as msrdc does, so the monitor restarts the
+        // client when the session ends. The agent loads the same WSLDVC plugin by its registered name.
+        std::filesystem::path agentExePath = TranslateWindowsPath(ironrdpAgentPath);
+        std::string agentExeName = agentExePath.filename();
+        std::vector<std::string> agentArgs{
+            "/init",
+            agentExePath,
+            std::move(agentExeName),
+            "connect",
+            "--wait",
+            "--no-prompt",
+            "--endpoint", c_ironrdpAgentEndpoint,
+            "--auto-start",
+            "--rdp-file", rdpFilePathArg,
+            "--server", vmId,
+            "--hvsocket-service-id", ToServiceId(address.svm_port),
+            "--plugin", wslDvcPluginName,
+            // Play audio locally as msrdc does; the agent is silent unless asked.
+            "--prop", "audiomode:i:0",
+        };
+        if (isSharedMemoryMounted) {
+            agentArgs.emplace_back("--wslg-shared-memory-path");
+            agentArgs.emplace_back(sharedMemoryObDirectoryPath);
+        }
+        monitor.LaunchProcess(std::move(agentArgs));
+    } else {
+        monitor.LaunchProcess(std::vector<std::string>{
+            "/init",
+            std::move(rdpClientExePath),
+            basename(rdpClientExePath.c_str()),
+            "/wslg", // set wslg option first so following parameters are parsed in context of wslg.
+            "/silent", // then set silent option before anything-else.
+            std::move(remote),
+            std::move(serviceId),
+            std::move(wslDvcPlugin),
+            std::move(sharedMemoryObPath),
+            std::move(rdpFilePathArg)
+        });
+    }
 
     // Launch the system dbus daemon.
     monitor.LaunchProcess(std::vector<std::string>{

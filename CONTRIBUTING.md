@@ -89,6 +89,28 @@ You can tell WSL to load a private version of WSLg by adding the following optio
     
 You need to restart WSL for this change to take effect. From an elevated command prompt execute `wsl --shutdown`. When WSL is launched again, Windows will load your private vhd as the system distro. 
     
+## Using IronRDP's agent as the RDP client
+
+WSLGd can launch IronRDP's `ironrdp-agent` instead of mstsc/msrdc, which gives a headless client that tests can drive from the command line (status, screenshots, input, RemoteApp events). Set the path of `ironrdp-agent.exe` in the `[system-distro-env]` section of `%USERPROFILE%\.wslgconfig` and restart WSL:
+
+```
+    [system-distro-env]
+    WSLG_IRONRDP_AGENT_PATH=C:\Tools\ironrdp-agent.exe
+```
+
+WSLGd then runs `ironrdp-agent connect --wait` against the same VM, Hyper-V socket service, `.rdp` file, WSLDVC plugin and shared memory directory it would give msrdc, and asks it to play audio as msrdc does. The agent's daemon listens on the `wslg` endpoint, so `ironrdp-agent status --endpoint wslg` and the other agent commands reach the session.
+
+## Using IronRDP's viewer as the RDP client
+
+For an IronRDP client that shows Linux windows on the desktop the way msrdc does, set the path of `ironrdp-viewer.exe` instead; it takes precedence over the agent:
+
+```
+    [system-distro-env]
+    WSLG_IRONRDP_VIEWER_PATH=C:\Tools\ironrdp-viewer.exe
+```
+
+WSLGd runs the viewer against the same VM, Hyper-V socket service, `.rdp` file (which selects RemoteApp mode), WSLDVC plugin and shared memory directory it would give msrdc. As msrdc does, the viewer presents window content from that shared memory; without it, window content comes through the graphics pipeline, which only the Rust compositor (`WSLG_USE_RUST_COMPOSITOR=1`) falls back to.
+
 ## Inspecting the WSLg system distro at runtime
 
 If the system distro isn't working correctly or you need to inspect what is running inside the system distro you can get a terminal into the system distro by running the following command from an elevated command prompt.

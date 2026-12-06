@@ -38,7 +38,7 @@ use ironrdp_server::{
 use tokio::sync::Semaphore;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio_vsock::{VMADDR_CID_ANY, VsockAddr, VsockListener, VsockStream};
-use tracing::{debug, info, warn};
+use tracing::{debug, info, trace, warn};
 
 use crate::clipboard::Clipboard;
 use crate::gfxredir::{GfxRedirEvent, GfxRedirServer, SharedBuffer};
@@ -416,8 +416,10 @@ struct Window {
     extents: Extents,
     /// The shadows the app draws around its window that the client's window leaves out, if any.
     shadow: Extents,
-    /// Whether the client resizes the window from resize margins where its shadows were.
-    resize_margins: bool,
+    /// Where the app's shadows were, kept in the window's surface but transparent, outside the
+    /// window the client is told about: the client resizes the window from there. The client draws
+    /// the surface from the top left of its resize margins, so they must be part of it.
+    band: Extents,
     /// The app the window belongs to, whose icon it shows.
     app_id: String,
     x: i32,
@@ -735,8 +737,9 @@ impl Session {
                 let width = u32::try_from(i32::from(rectangle.right) - x).unwrap_or(0);
                 let height = u32::try_from(i32::from(rectangle.bottom) - y).unwrap_or(0);
                 debug!(window_id, x, y, width, height, "Client moved a window");
-                // The client already shows the window there. The app's surface is inside it, under
-                // the title bar and within the content's extents.
+                // The client already shows the window there, resize margins included (MS-RDPERP
+                // 3.2.5.1.6). The app's surface is inside it, under the title bar and within the
+                // content's extents.
                 window.x = x;
                 window.y = y;
                 let (left, top) = window.origin_offset();
@@ -752,6 +755,7 @@ impl Session {
                         height,
                     });
                 }
+                let (x, y) = window.offset();
                 if let Some(move_size) = self.move_size.take_if(|move_size| move_size.id == window_id) {
                     self.end_move_size(&move_size, x, y);
                 }
@@ -883,6 +887,13 @@ impl Session {
                 right: resize(shadow.right),
                 bottom: resize(shadow.bottom),
             };
+            let band = window.band;
+            window.band = Extents {
+                left: resize(band.left),
+                top: resize(band.top),
+                right: resize(band.right),
+                bottom: resize(band.bottom),
+            };
             if let Some((width, height, content)) = &mut window.content {
                 *content = crate::scale::resample(content, *width, *height, resize(*width), resize(*height));
                 (*width, *height) = (resize(*width), resize(*height));
@@ -943,7 +954,7 @@ impl Session {
                         alpha_sent: false,
                         alpha_pending: Vec::new(),
                         shadow: Extents::default(),
-                        resize_margins: false,
+                        band: Extents::default(),
                     },
                 );
             }
@@ -1004,7 +1015,29 @@ impl Session {
                 let margins = self.resize_margins && !crate::settings::window_shadow_remoting();
                 if let Some(window) = self.windows.get_mut(&id) {
                     let strip = strips_shadows(margins, window.show);
+                    // A normal window keeps its shadows' place as resize margins; a maximized or
+                    // fullscreen one, or a pop-up, has none.
+                    let banded = margins && !window.popup && window.show == WindowShow::Normal;
+                    let mut band = Extents::default();
                     let (pixels, width, height, damage, shadow) = match frame.filter(|_| strip) {
+                        Some(frame) if banded => {
+                            let whole = damage.is_empty();
+                            let damage: Vec<Rect> =
+                                damage.into_iter().filter_map(|rect| rect.intersection(frame)).collect();
+                            if !whole && damage.is_empty() {
+                                // Only the shadows changed.
+                                return;
+                            }
+                            band = Extents {
+                                left: frame.x,
+                                top: frame.y,
+                                right: width - frame.x - frame.width,
+                                bottom: height - frame.y - frame.height,
+                            };
+                            let mut pixels = pixels;
+                            clear_outside(&mut pixels, width, frame);
+                            (pixels, width, height, damage, Extents::default())
+                        }
                         Some(frame) => {
                             let cropped = crop(&pixels, width, frame);
                             let whole = damage.is_empty();
@@ -1031,11 +1064,14 @@ impl Session {
                         }
                         None => (pixels, width, height, damage, Extents::default()),
                     };
-                    window.resize_margins = margins && !window.popup;
+                    let reband = window.band != band;
+                    window.band = band;
                     if window.extents != extents || window.shadow != shadow {
                         window.extents = extents;
                         window.shadow = shadow;
                         window.reframe();
+                    } else if reband {
+                        window.moved = true;
                     }
                     let title_height = window.title_offset();
                     let (pixels, height, damage) = if title_height > 0 {
@@ -1106,11 +1142,18 @@ impl Session {
                 if !self.rail_ready || !self.windows.get(&id).is_some_and(|window| window.created) {
                     return;
                 }
-                // The client moves its window, title bar and extents included.
+                // The client moves its window, title bar and extents included, from where the
+                // pointer is in the window without its resize margins.
                 let (left, top, grow_width, grow_height) = self.windows.get(&id).map_or((0, 0, 0, 0), |window| {
                     let (left, top) = window.origin_offset();
                     let (width, height) = window.frame_growth();
-                    (left, top, width, height)
+                    let to_i32 = |value: u32| i32::try_from(value).unwrap_or(i32::MAX);
+                    (
+                        left - to_i32(window.band.left),
+                        top - to_i32(window.band.top),
+                        width,
+                        height,
+                    )
                 });
                 let (x, y) = if kind == MoveSizeType::Move {
                     (x + left, y + top)
@@ -1242,7 +1285,7 @@ impl Session {
             return;
         };
         if let Some(window) = self.windows.get(&move_size.id) {
-            let (x, y) = (window.x, window.y);
+            let (x, y) = window.offset();
             self.end_move_size(&move_size, x, y);
         }
     }
@@ -1673,6 +1716,7 @@ impl Session {
     }
 
     fn send_orders(&self, orders: Vec<WindowingOrder>) {
+        trace!(?orders, "Window orders");
         let (request, done) = WindowingOrders::new(orders);
         if self.events.send(ServerEvent::WindowingOrders(request)).is_err() {
             return;
@@ -2053,6 +2097,22 @@ fn send_alpha(
     }
 }
 
+/// Makes every pixel of a `width`-wide B, G, R, A image outside `frame` fully transparent.
+fn clear_outside(pixels: &mut [u8], width: u32, frame: Rect) {
+    let stride = width as usize * 4;
+    let (left, right) = (frame.x as usize * 4, (frame.x + frame.width) as usize * 4);
+    let (top, bottom) = (frame.y as usize, (frame.y + frame.height) as usize);
+    for (row, line) in pixels.chunks_mut(stride).enumerate() {
+        if row < top || row >= bottom {
+            line.fill(0);
+        } else {
+            let len = line.len();
+            line[..left.min(len)].fill(0);
+            line[right.min(len)..].fill(0);
+        }
+    }
+}
+
 /// Whether any pixel of `rect` of `pixels`, `width` pixels wide, is not opaque.
 fn has_transparency(pixels: &[u8], width: u32, rect: Rect) -> bool {
     let stride = width as usize * 4;
@@ -2100,42 +2160,37 @@ fn desktop_activation_orders() -> Vec<WindowingOrder> {
 
 fn window_rect(window: &Window) -> ExclusiveRectangle {
     let clamp = |value: i64| u16::try_from(value.max(0)).unwrap_or(u16::MAX);
+    let (x, y) = window.offset();
+    let (width, height) = window.size();
     ExclusiveRectangle {
-        left: clamp(i64::from(window.x)),
-        top: clamp(i64::from(window.y)),
-        right: clamp(i64::from(window.x) + i64::from(window.width)),
-        bottom: clamp(i64::from(window.y) + i64::from(window.height)),
+        left: clamp(i64::from(x)),
+        top: clamp(i64::from(y)),
+        right: clamp(i64::from(x) + i64::from(width)),
+        bottom: clamp(i64::from(y) + i64::from(height)),
     }
 }
 
 fn geometry_state(window: &Window) -> WindowState {
+    let (x, y) = window.offset();
+    let (width, height) = window.size();
+    let band = window.band;
+    let margins = band != Extents::default();
     WindowState {
         client_offset: Some(WindowPoint { x: 0, y: 0 }),
-        client_area_size: Some(WindowSize {
-            width: window.width,
-            height: window.height,
-        }),
-        window_offset: Some(WindowPoint {
-            x: window.x,
-            y: window.y,
-        }),
+        client_area_size: Some(WindowSize { width, height }),
+        window_offset: Some(WindowPoint { x, y }),
         client_delta: Some(WindowPoint { x: 0, y: 0 }),
-        window_size: Some(WindowSize {
-            width: window.width,
-            height: window.height,
-        }),
+        window_size: Some(WindowSize { width, height }),
         window_rects: Some(vec![window_rect(window)]),
         visible_offset: Some(WindowPoint { x: 0, y: 0 }),
         visibility_rects: Some(vec![window_rect(window)]),
-        // Where the app's shadows were, the client resizes the window from its edges, as from at
-        // least Weston's 8 pixels.
-        resize_margin_x: window.resize_margins.then(|| ResizeMargins {
-            start: resize_margin(window.shadow.left, window.scale),
-            end: resize_margin(window.shadow.right, window.scale),
+        resize_margin_x: margins.then_some(ResizeMargins {
+            start: band.left,
+            end: band.right,
         }),
-        resize_margin_y: window.resize_margins.then(|| ResizeMargins {
-            start: resize_margin(window.shadow.top, window.scale),
-            end: resize_margin(window.shadow.bottom, window.scale),
+        resize_margin_y: margins.then_some(ResizeMargins {
+            start: band.top,
+            end: band.bottom,
         }),
         ..WindowState::default()
     }
@@ -2145,12 +2200,6 @@ fn geometry_state(window: &Window) -> WindowState {
 /// from `margins` instead, and while maximized or fullscreen.
 fn strips_shadows(margins: bool, show: WindowShow) -> bool {
     margins || matches!(show, WindowShow::Maximized | WindowShow::Fullscreen)
-}
-
-/// A resize margin where the client's window left out `shadow` of the app's shadows: at least
-/// `RDP_RAIL_WINDOW_RESIZE_MARGIN` as Weston has it, 8 logical pixels.
-fn resize_margin(shadow: u32, scale: f64) -> u32 {
-    shadow.max(crate::scale::up_size(8, scale))
 }
 
 /// `size` less `by`, which may be negative, and at least zero.
@@ -2175,6 +2224,20 @@ impl Window {
 
     /// How far the client's window reaches left of and above the app's surface: negative when
     /// it leaves out shadows there.
+    /// Where the window the client is told about is, without the resize margins.
+    fn offset(&self) -> (i32, i32) {
+        let to_i32 = |value: u32| i32::try_from(value).unwrap_or(i32::MAX);
+        (self.x + to_i32(self.band.left), self.y + to_i32(self.band.top))
+    }
+
+    /// The size of the window the client is told about, without the resize margins.
+    fn size(&self) -> (u32, u32) {
+        (
+            self.width.saturating_sub(self.band.left + self.band.right),
+            self.height.saturating_sub(self.band.top + self.band.bottom),
+        )
+    }
+
     fn origin_offset(&self) -> (i32, i32) {
         let to_i32 = |value: u32| i32::try_from(value).unwrap_or(i32::MAX);
         (
@@ -2451,13 +2514,22 @@ mod tests {
         assert!(strips_shadows(true, WindowShow::Normal));
     }
 
-    // Weston's RDP_RAIL_WINDOW_RESIZE_MARGIN: margins are at least 8 logical pixels, scaled to
-    // the client, and otherwise the shadow left out.
+    // MS-RDPERP 1.3.4: resize margins are a transparent region around the window graphics.
     #[test]
-    fn resize_margins_are_the_shadow_or_at_least_8_logical_pixels() {
-        assert_eq!(resize_margin(0, 1.0), 8);
-        assert_eq!(resize_margin(0, 2.0), 16);
-        assert_eq!(resize_margin(23, 1.0), 23);
-        assert_eq!(resize_margin(12, 2.0), 16);
+    fn clear_outside_leaves_only_the_frame_opaque() {
+        let mut pixels = vec![0xff; 4 * 3 * 4];
+        let frame = Rect {
+            x: 1,
+            y: 1,
+            width: 2,
+            height: 1,
+        };
+        clear_outside(&mut pixels, 4, frame);
+        let opaque: Vec<(usize, usize)> = (0..3)
+            .flat_map(|y| (0..4).map(move |x| (x, y)))
+            .filter(|&(x, y)| pixels[(y * 4 + x) * 4..][..4] == [0xff; 4])
+            .collect();
+        assert_eq!(opaque, [(1, 1), (2, 1)]);
+        assert!(pixels.chunks(4).filter(|p| *p != [0xff; 4]).all(|p| p == [0; 4]));
     }
 }

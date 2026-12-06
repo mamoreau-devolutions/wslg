@@ -19,19 +19,19 @@ resvg = { version = "0.50", default-features = false, features = ["svgz"] }
 fontdue = "0.9"
 
 smithay = { git = "https://github.com/Smithay/smithay", rev = "840be4e6db402d2c3d92e624955e805a68604454", default-features = false, features = ["wayland_frontend", "desktop", "xwayland"] }
-ironrdp-server = { git = "https://github.com/Devolutions/IronRDP", rev = "5ecf3b23c6e1ac7831aace1b924d1107377217ca", features = ["egfx", "text-input"] }
-ironrdp-acceptor = { git = "https://github.com/Devolutions/IronRDP", rev = "5ecf3b23c6e1ac7831aace1b924d1107377217ca" }
-ironrdp-pdu = { git = "https://github.com/Devolutions/IronRDP", rev = "5ecf3b23c6e1ac7831aace1b924d1107377217ca" }
-ironrdp-core = { git = "https://github.com/Devolutions/IronRDP", rev = "5ecf3b23c6e1ac7831aace1b924d1107377217ca" }
-ironrdp-svc = { git = "https://github.com/Devolutions/IronRDP", rev = "5ecf3b23c6e1ac7831aace1b924d1107377217ca" }
-ironrdp-dvc = { git = "https://github.com/Devolutions/IronRDP", rev = "5ecf3b23c6e1ac7831aace1b924d1107377217ca" }
-ironrdp-egfx = { git = "https://github.com/Devolutions/IronRDP", rev = "5ecf3b23c6e1ac7831aace1b924d1107377217ca" }
-ironrdp-rail = { git = "https://github.com/Devolutions/IronRDP", rev = "5ecf3b23c6e1ac7831aace1b924d1107377217ca" }
-ironrdp-graphics = { git = "https://github.com/Devolutions/IronRDP", rev = "5ecf3b23c6e1ac7831aace1b924d1107377217ca" }
-ironrdp-cliprdr = { git = "https://github.com/Devolutions/IronRDP", rev = "5ecf3b23c6e1ac7831aace1b924d1107377217ca" }
-ironrdp-rdpsnd = { git = "https://github.com/Devolutions/IronRDP", rev = "5ecf3b23c6e1ac7831aace1b924d1107377217ca" }
-ironrdp-gfxredir = { git = "https://github.com/Devolutions/IronRDP", rev = "5ecf3b23c6e1ac7831aace1b924d1107377217ca" }
-ironrdp-rdpeai = { git = "https://github.com/Devolutions/IronRDP", rev = "5ecf3b23c6e1ac7831aace1b924d1107377217ca" }
-ironrdp-rdpetxt = { git = "https://github.com/Devolutions/IronRDP", rev = "5ecf3b23c6e1ac7831aace1b924d1107377217ca" }
+ironrdp-server = { git = "https://github.com/Devolutions/IronRDP", rev = "1d463130bb4296c4530f5a829d250e297cbf1c8f", features = ["egfx", "text-input"] }
+ironrdp-acceptor = { git = "https://github.com/Devolutions/IronRDP", rev = "1d463130bb4296c4530f5a829d250e297cbf1c8f" }
+ironrdp-pdu = { git = "https://github.com/Devolutions/IronRDP", rev = "1d463130bb4296c4530f5a829d250e297cbf1c8f" }
+ironrdp-core = { git = "https://github.com/Devolutions/IronRDP", rev = "1d463130bb4296c4530f5a829d250e297cbf1c8f" }
+ironrdp-svc = { git = "https://github.com/Devolutions/IronRDP", rev = "1d463130bb4296c4530f5a829d250e297cbf1c8f" }
+ironrdp-dvc = { git = "https://github.com/Devolutions/IronRDP", rev = "1d463130bb4296c4530f5a829d250e297cbf1c8f" }
+ironrdp-egfx = { git = "https://github.com/Devolutions/IronRDP", rev = "1d463130bb4296c4530f5a829d250e297cbf1c8f" }
+ironrdp-rail = { git = "https://github.com/Devolutions/IronRDP", rev = "1d463130bb4296c4530f5a829d250e297cbf1c8f" }
+ironrdp-graphics = { git = "https://github.com/Devolutions/IronRDP", rev = "1d463130bb4296c4530f5a829d250e297cbf1c8f" }
+ironrdp-cliprdr = { git = "https://github.com/Devolutions/IronRDP", rev = "1d463130bb4296c4530f5a829d250e297cbf1c8f" }
+ironrdp-rdpsnd = { git = "https://github.com/Devolutions/IronRDP", rev = "1d463130bb4296c4530f5a829d250e297cbf1c8f" }
+ironrdp-gfxredir = { git = "https://github.com/Devolutions/IronRDP", rev = "1d463130bb4296c4530f5a829d250e297cbf1c8f" }
+ironrdp-rdpeai = { git = "https://github.com/Devolutions/IronRDP", rev = "1d463130bb4296c4530f5a829d250e297cbf1c8f" }
+ironrdp-rdpetxt = { git = "https://github.com/Devolutions/IronRDP", rev = "1d463130bb4296c4530f5a829d250e297cbf1c8f" }
 
 [workspace]

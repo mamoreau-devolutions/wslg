@@ -414,10 +414,9 @@ struct Window {
     root: (i32, i32),
     /// How far the app's content reaches beyond its surface (client-side title bars).
     extents: Extents,
-    /// The shadows the app draws around its window, which the client's window leaves out: then
-    /// the client resizes it from its edges instead, with these as its resize margins.
+    /// The shadows the app draws around its window that the client's window leaves out, if any.
     shadow: Extents,
-    /// Whether the client resizes the window from its edges.
+    /// Whether the client resizes the window from resize margins where its shadows were.
     resize_margins: bool,
     /// The app the window belongs to, whose icon it shows.
     app_id: String,
@@ -510,9 +509,8 @@ struct Session {
     activity: Arc<Mutex<Instant>>,
     /// Whether the client takes Power Display Requests, and the last one sent.
     power_display: bool,
-    /// Whether the client resizes windows from their edges, so that the shadows apps draw around
-    /// their windows are left out, as Weston does by default.
-    strip_shadows: bool,
+    /// Whether the client resizes windows from resize margins at their edges.
+    resize_margins: bool,
     display_active: Option<bool>,
     pointer: UnboundedSender<DisplayUpdate>,
     /// The latest pointer shape, sent again to a new connection.
@@ -574,7 +572,7 @@ impl Session {
             launch_env: Vec::new(),
             activity: Arc::new(Mutex::new(Instant::now())),
             power_display: false,
-            strip_shadows: false,
+            resize_margins: false,
             display_active: None,
             pointer,
             cursor: None,
@@ -652,7 +650,7 @@ impl Session {
         match event {
             RailEvent::ClientStatus { flags } => {
                 self.power_display = flags & ClientStatusPdu::POWER_DISPLAY_REQUEST != 0;
-                self.strip_shadows = flags & ClientStatusPdu::WINDOW_RESIZE_MARGIN != 0;
+                self.resize_margins = flags & ClientStatusPdu::WINDOW_RESIZE_MARGIN != 0;
             }
             RailEvent::Ready => {
                 info!("RemoteApp session ready");
@@ -1003,9 +1001,9 @@ impl Session {
                     // Windows that change, as with a video playing, keep the client's display on.
                     *self.activity.lock().expect("activity lock") = Instant::now();
                 }
-                let strip = self.strip_shadows;
+                let margins = self.resize_margins && !crate::settings::window_shadow_remoting();
                 if let Some(window) = self.windows.get_mut(&id) {
-                    // The client's window leaves out the app's shadows, and resizes from its edges.
+                    let strip = strips_shadows(margins, window.show);
                     let (pixels, width, height, damage, shadow) = match frame.filter(|_| strip) {
                         Some(frame) => {
                             let cropped = crop(&pixels, width, frame);
@@ -1033,7 +1031,7 @@ impl Session {
                         }
                         None => (pixels, width, height, damage, Extents::default()),
                     };
-                    window.resize_margins = strip && !window.popup;
+                    window.resize_margins = margins && !window.popup;
                     if window.extents != extents || window.shadow != shadow {
                         window.extents = extents;
                         window.shadow = shadow;
@@ -2129,17 +2127,30 @@ fn geometry_state(window: &Window) -> WindowState {
         window_rects: Some(vec![window_rect(window)]),
         visible_offset: Some(WindowPoint { x: 0, y: 0 }),
         visibility_rects: Some(vec![window_rect(window)]),
-        // Where the app's shadows were, the client resizes the window from its edges.
-        resize_margin_x: window.resize_margins.then_some(ResizeMargins {
-            start: window.shadow.left,
-            end: window.shadow.right,
+        // Where the app's shadows were, the client resizes the window from its edges, as from at
+        // least Weston's 8 pixels.
+        resize_margin_x: window.resize_margins.then(|| ResizeMargins {
+            start: resize_margin(window.shadow.left, window.scale),
+            end: resize_margin(window.shadow.right, window.scale),
         }),
-        resize_margin_y: window.resize_margins.then_some(ResizeMargins {
-            start: window.shadow.top,
-            end: window.shadow.bottom,
+        resize_margin_y: window.resize_margins.then(|| ResizeMargins {
+            start: resize_margin(window.shadow.top, window.scale),
+            end: resize_margin(window.shadow.bottom, window.scale),
         }),
         ..WindowState::default()
     }
+}
+
+/// Whether the client's window leaves out the app's shadows: like WSLg's Weston, when it resizes
+/// from `margins` instead, and while maximized or fullscreen.
+fn strips_shadows(margins: bool, show: WindowShow) -> bool {
+    margins || matches!(show, WindowShow::Maximized | WindowShow::Fullscreen)
+}
+
+/// A resize margin where the client's window left out `shadow` of the app's shadows: at least
+/// `RDP_RAIL_WINDOW_RESIZE_MARGIN` as Weston has it, 8 logical pixels.
+fn resize_margin(shadow: u32, scale: f64) -> u32 {
+    shadow.max(crate::scale::up_size(8, scale))
 }
 
 /// `size` less `by`, which may be negative, and at least zero.
@@ -2427,5 +2438,26 @@ mod tests {
             crop(&pixels, 4, rect),
             [20, 21, 22, 23, 24, 25, 26, 27, 36, 37, 38, 39, 40, 41, 42, 43]
         );
+    }
+
+    // Weston's should_strip_window_shadow: shadows are remoted unless the client takes resize
+    // margins in their place, or the window is maximized or fullscreen.
+    #[test]
+    fn shadows_are_left_out_for_margins_or_maximized_and_fullscreen_windows() {
+        assert!(!strips_shadows(false, WindowShow::Normal));
+        assert!(!strips_shadows(false, WindowShow::Minimized));
+        assert!(strips_shadows(false, WindowShow::Maximized));
+        assert!(strips_shadows(false, WindowShow::Fullscreen));
+        assert!(strips_shadows(true, WindowShow::Normal));
+    }
+
+    // Weston's RDP_RAIL_WINDOW_RESIZE_MARGIN: margins are at least 8 logical pixels, scaled to
+    // the client, and otherwise the shadow left out.
+    #[test]
+    fn resize_margins_are_the_shadow_or_at_least_8_logical_pixels() {
+        assert_eq!(resize_margin(0, 1.0), 8);
+        assert_eq!(resize_margin(0, 2.0), 16);
+        assert_eq!(resize_margin(23, 1.0), 23);
+        assert_eq!(resize_margin(12, 2.0), 16);
     }
 }

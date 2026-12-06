@@ -7,6 +7,9 @@
 //! - `WESTON_RDP_DISABLE_AUDIO_PLAYBACK_DYNAMIC_VIRTUAL_CHANNEL`: `true` sends audio output on the
 //!   RDPSND static channel instead of AUDIO_PLAYBACK_DVC.
 //! - `WESTON_RDP_MONITOR_REFRESH_RATE`: how often apps may draw, per second (60).
+//! - `WESTON_RDP_WINDOW_SHADOW_REMOTING`: `false` leaves the shadows apps draw around their
+//!   windows out of the client's windows, which the client then resizes from margins at their
+//!   edges, when it can. Maximized and fullscreen windows leave them out either way.
 //! - `WESTON_RDP_WINDOW_ZORDER_SYNC`, `WESTON_RDP_WINDOW_SNAP_ARRANGE`,
 //!   `WESTON_RDP_APPEND_DISTRONAME_TITLE`: `false` turns the behavior off.
 //! - `WESTON_RDP_COPY_WARNING_TITLE`: titles warn of copy mode (no graphics redirection). On, as in
@@ -32,6 +35,12 @@ pub(crate) fn int_setting(name: &str, default: i64) -> i64 {
         .ok()
         .and_then(|value| value.trim().parse().ok())
         .unwrap_or(default)
+}
+
+/// Whether the client's windows include the shadows apps draw around their windows.
+pub(crate) fn window_shadow_remoting() -> bool {
+    static REMOTING: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *REMOTING.get_or_init(|| bool_setting("WESTON_RDP_WINDOW_SHADOW_REMOTING", true))
 }
 
 /// The refresh rate apps draw at, per second.

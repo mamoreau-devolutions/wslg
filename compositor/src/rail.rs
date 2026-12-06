@@ -105,22 +105,21 @@ impl SvcProcessor for RailServer {
             RailPdu::Execute(execute) => {
                 let execute = execute.clone();
                 // WSLg's client asks for a program that does not exist (`dummy-entry`) when it
-                // connects. Like Weston, which fails to launch it, the reply is a failure; this
-                // only skips starting a shell that cannot run it.
-                let result = if find_program(&execute.executable) {
+                // connects, and shows an error unless the launch succeeds. Weston replies success
+                // once it has forked, whether or not the program then runs, so the reply is always
+                // success; a program the system distro lacks is only not started.
+                if find_program(&execute.executable) {
                     info!(program = %execute.executable, arguments = %execute.arguments, "RAIL launch request");
                     let _ = self.events.send(RailEvent::Execute {
                         program: execute.executable.clone(),
                         arguments: execute.arguments.clone(),
                     });
-                    ExecuteResult::Ok
                 } else {
                     debug!(program = %execute.executable, "RAIL launch request for a program the system distro lacks");
-                    ExecuteResult::Fail
-                };
+                }
                 Ok(vec![SvcMessage::from(RailPdu::ExecuteResult(ExecuteResultPdu {
                     flags: execute.flags,
-                    result,
+                    result: ExecuteResult::Ok,
                     raw_result: 0,
                     executable: execute.executable,
                 }))])

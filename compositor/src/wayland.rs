@@ -736,6 +736,7 @@ impl State {
             InputEvent::Monitors { monitors } => {
                 let previous = self.x11_offset();
                 self.client_monitors = monitors;
+                self.apply_desktop();
                 self.shift_x11_windows(previous);
             }
             InputEvent::Desktop { width, height } => {
@@ -940,9 +941,13 @@ impl State {
     }
 
     /// Makes the output the client's desktop, at the output scale, which fullscreen windows
-    /// follow.
+    /// follow. It spans every client monitor, as Xwayland makes its screen from it: an X11 app
+    /// outside the screen has its menus pushed onto it, onto another monitor.
     fn apply_desktop(&mut self) {
-        let (width, height) = self.client_desktop;
+        let (width, height) = crate::ClientMonitor::desktop_extent(&self.client_monitors)
+            .map_or(self.client_desktop, |(width, height)| {
+                (width.max(self.client_desktop.0), height.max(self.client_desktop.1))
+            });
         let scale = self.events.scale();
         let offset = self.x11_offset();
         let size: Size<i32, Logical> = (

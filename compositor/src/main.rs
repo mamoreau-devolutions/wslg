@@ -243,6 +243,19 @@ impl ClientMonitor {
         let top = monitors.iter().map(|monitor| monitor.top).min().unwrap_or(0);
         (left.min(0), top.min(0))
     }
+
+    /// The width and height `monitors` span from [`Self::desktop_origin`], in client pixels; none
+    /// without monitors. X11 apps see this as their screen, since X11 positions start at that
+    /// origin; the desktop size a client reports may cover its primary monitor only.
+    pub(crate) fn desktop_extent(monitors: &[Self]) -> Option<(u32, u32)> {
+        let (left, top) = Self::desktop_origin(monitors);
+        let right = monitors.iter().map(|monitor| monitor.right).max()?;
+        let bottom = monitors.iter().map(|monitor| monitor.bottom).max()?;
+        Some((
+            u32::try_from(right - left).unwrap_or(0),
+            u32::try_from(bottom - top).unwrap_or(0),
+        ))
+    }
 }
 
 /// How a toplevel window is shown.
@@ -548,5 +561,14 @@ mod tests {
         assert_eq!(ClientMonitor::desktop_origin(&MONITORS), (-1920, 0));
         assert_eq!(ClientMonitor::desktop_origin(&MONITORS[..2]), (0, 0));
         assert_eq!(ClientMonitor::desktop_origin(&[]), (0, 0));
+    }
+
+    // From the left monitor's left edge (-1920) to the right one's (3840), and down to the
+    // tallest's bottom (1200); msrdc reported only the primary's 1920x1200 as its desktop.
+    #[test]
+    fn x11_screen_spans_every_monitor() {
+        assert_eq!(ClientMonitor::desktop_extent(&MONITORS), Some((5760, 1200)));
+        assert_eq!(ClientMonitor::desktop_extent(&MONITORS[..1]), Some((1920, 1200)));
+        assert_eq!(ClientMonitor::desktop_extent(&[]), None);
     }
 }

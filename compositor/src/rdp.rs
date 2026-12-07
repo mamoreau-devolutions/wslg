@@ -435,6 +435,9 @@ struct Window {
     surface: Option<(u16, u32, u32)>,
     /// Whether the client has the window.
     created: bool,
+    /// The window size the client was last given. With graphics redirection there is no surface
+    /// whose size tells that the window changed size.
+    client_size: (u32, u32),
     /// Whether the client lacks some of the latest content, and which part: `None` is all of it.
     dirty: bool,
     damage: Option<Vec<Rect>>,
@@ -946,6 +949,7 @@ impl Session {
                         pixels: None,
                         surface: None,
                         created: false,
+                        client_size: (0, 0),
                         dirty: false,
                         damage: None,
                         moved: false,
@@ -1400,11 +1404,15 @@ impl Session {
                         orders.extend(icon_orders(id, icon));
                     }
                     window.created = true;
+                    window.client_size = window.size();
                     window.moved = false;
                     // The client's z-order names it from now on.
                     self.stack_dirty = true;
-                } else if resized || window.moved {
+                } else if window.moved || window.client_size != window.size() {
+                    // An app may resize its window without moving it, as an X11 app growing to its
+                    // minimum size right after mapping does.
                     orders.push(geometry_order(id, window));
+                    window.client_size = window.size();
                     window.moved = false;
                 }
                 if !window.dirty {

@@ -223,12 +223,6 @@ checksum = "fd307490d624467aa6f74b0eabb77633d1f758a7b25f12bceb0b22e08d9726f6"
 
 [[package]]
 name = "base64"
-version = "0.22.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
-
-[[package]]
-name = "base64"
 version = "0.23.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
@@ -1371,7 +1365,7 @@ version = "0.1.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ddc03d96684f9226b8a787cdb71488417b53ab5ea8fdb1dac946cb9431cc8bff"
 dependencies = [
- "base64 0.23.1",
+ "base64",
  "bytes",
  "futures-channel",
  "futures-util",
@@ -1530,7 +1524,7 @@ checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
 [[package]]
 name = "ironrdp-acceptor"
 version = "0.12.0"
-source = "git+https://github.com/Devolutions/IronRDP?rev=4e17a40ba8236cf26d104078dba655d57a643eb7#4e17a40ba8236cf26d104078dba655d57a643eb7"
+source = "git+https://github.com/Devolutions/IronRDP?rev=cd80af3f3709bf630ed061ca3e1166a72d60e916#cd80af3f3709bf630ed061ca3e1166a72d60e916"
 dependencies = [
  "async-trait",
  "ironrdp-async",
@@ -1547,7 +1541,7 @@ dependencies = [
 [[package]]
 name = "ironrdp-ainput"
 version = "0.10.0"
-source = "git+https://github.com/Devolutions/IronRDP?rev=4e17a40ba8236cf26d104078dba655d57a643eb7#4e17a40ba8236cf26d104078dba655d57a643eb7"
+source = "git+https://github.com/Devolutions/IronRDP?rev=cd80af3f3709bf630ed061ca3e1166a72d60e916#cd80af3f3709bf630ed061ca3e1166a72d60e916"
 dependencies = [
  "bitflags 2.13.2",
  "ironrdp-core",
@@ -1559,7 +1553,7 @@ dependencies = [
 [[package]]
 name = "ironrdp-async"
 version = "0.12.0"
-source = "git+https://github.com/Devolutions/IronRDP?rev=4e17a40ba8236cf26d104078dba655d57a643eb7#4e17a40ba8236cf26d104078dba655d57a643eb7"
+source = "git+https://github.com/Devolutions/IronRDP?rev=cd80af3f3709bf630ed061ca3e1166a72d60e916#cd80af3f3709bf630ed061ca3e1166a72d60e916"
 dependencies = [
  "bytes",
  "ironrdp-connector",
@@ -1572,12 +1566,12 @@ dependencies = [
 [[package]]
 name = "ironrdp-bulk"
 version = "0.2.0"
-source = "git+https://github.com/Devolutions/IronRDP?rev=4e17a40ba8236cf26d104078dba655d57a643eb7#4e17a40ba8236cf26d104078dba655d57a643eb7"
+source = "git+https://github.com/Devolutions/IronRDP?rev=cd80af3f3709bf630ed061ca3e1166a72d60e916#cd80af3f3709bf630ed061ca3e1166a72d60e916"
 
 [[package]]
 name = "ironrdp-cliprdr"
 version = "0.9.0"
-source = "git+https://github.com/Devolutions/IronRDP?rev=4e17a40ba8236cf26d104078dba655d57a643eb7#4e17a40ba8236cf26d104078dba655d57a643eb7"
+source = "git+https://github.com/Devolutions/IronRDP?rev=cd80af3f3709bf630ed061ca3e1166a72d60e916#cd80af3f3709bf630ed061ca3e1166a72d60e916"
 dependencies = [
  "bitflags 2.13.2",
  "ironrdp-core",
@@ -1589,7 +1583,7 @@ dependencies = [
 [[package]]
 name = "ironrdp-connector"
 version = "0.12.0"
-source = "git+https://github.com/Devolutions/IronRDP?rev=4e17a40ba8236cf26d104078dba655d57a643eb7#4e17a40ba8236cf26d104078dba655d57a643eb7"
+source = "git+https://github.com/Devolutions/IronRDP?rev=cd80af3f3709bf630ed061ca3e1166a72d60e916#cd80af3f3709bf630ed061ca3e1166a72d60e916"
 dependencies = [
  "ironrdp-core",
  "ironrdp-error",
@@ -1608,7 +1602,7 @@ dependencies = [
 [[package]]
 name = "ironrdp-core"
 version = "0.3.1"
-source = "git+https://github.com/Devolutions/IronRDP?rev=4e17a40ba8236cf26d104078dba655d57a643eb7#4e17a40ba8236cf26d104078dba655d57a643eb7"
+source = "git+https://github.com/Devolutions/IronRDP?rev=cd80af3f3709bf630ed061ca3e1166a72d60e916#cd80af3f3709bf630ed061ca3e1166a72d60e916"
 dependencies = [
  "ironrdp-error",
 ]
@@ -1616,7 +1610,7 @@ dependencies = [
 [[package]]
 name = "ironrdp-displaycontrol"
 version = "0.10.0"
-source = "git+https://github.com/Devolutions/IronRDP?rev=4e17a40ba8236cf26d104078dba655d57a643eb7#4e17a40ba8236cf26d104078dba655d57a643eb7"
+source = "git+https://github.com/Devolutions/IronRDP?rev=cd80af3f3709bf630ed061ca3e1166a72d60e916#cd80af3f3709bf630ed061ca3e1166a72d60e916"
 dependencies = [
  "ironrdp-core",
  "ironrdp-dvc",
@@ -1628,7 +1622,7 @@ dependencies = [
 [[package]]
 name = "ironrdp-dvc"
 version = "0.10.0"
-source = "git+https://github.com/Devolutions/IronRDP?rev=4e17a40ba8236cf26d104078dba655d57a643eb7#4e17a40ba8236cf26d104078dba655d57a643eb7"
+source = "git+https://github.com/Devolutions/IronRDP?rev=cd80af3f3709bf630ed061ca3e1166a72d60e916#cd80af3f3709bf630ed061ca3e1166a72d60e916"
 dependencies = [
  "ironrdp-bulk",
  "ironrdp-core",
@@ -1640,7 +1634,7 @@ dependencies = [
 [[package]]
 name = "ironrdp-echo"
 version = "0.6.0"
-source = "git+https://github.com/Devolutions/IronRDP?rev=4e17a40ba8236cf26d104078dba655d57a643eb7#4e17a40ba8236cf26d104078dba655d57a643eb7"
+source = "git+https://github.com/Devolutions/IronRDP?rev=cd80af3f3709bf630ed061ca3e1166a72d60e916#cd80af3f3709bf630ed061ca3e1166a72d60e916"
 dependencies = [
  "ironrdp-core",
  "ironrdp-dvc",
@@ -1651,7 +1645,7 @@ dependencies = [
 [[package]]
 name = "ironrdp-egfx"
 version = "0.5.0"
-source = "git+https://github.com/Devolutions/IronRDP?rev=4e17a40ba8236cf26d104078dba655d57a643eb7#4e17a40ba8236cf26d104078dba655d57a643eb7"
+source = "git+https://github.com/Devolutions/IronRDP?rev=cd80af3f3709bf630ed061ca3e1166a72d60e916#cd80af3f3709bf630ed061ca3e1166a72d60e916"
 dependencies = [
  "bit_field",
  "bitflags 2.13.2",
@@ -1665,12 +1659,12 @@ dependencies = [
 [[package]]
 name = "ironrdp-error"
 version = "0.2.1"
-source = "git+https://github.com/Devolutions/IronRDP?rev=4e17a40ba8236cf26d104078dba655d57a643eb7#4e17a40ba8236cf26d104078dba655d57a643eb7"
+source = "git+https://github.com/Devolutions/IronRDP?rev=cd80af3f3709bf630ed061ca3e1166a72d60e916#cd80af3f3709bf630ed061ca3e1166a72d60e916"
 
 [[package]]
 name = "ironrdp-gfxredir"
 version = "0.0.0"
-source = "git+https://github.com/Devolutions/IronRDP?rev=4e17a40ba8236cf26d104078dba655d57a643eb7#4e17a40ba8236cf26d104078dba655d57a643eb7"
+source = "git+https://github.com/Devolutions/IronRDP?rev=cd80af3f3709bf630ed061ca3e1166a72d60e916#cd80af3f3709bf630ed061ca3e1166a72d60e916"
 dependencies = [
  "ironrdp-core",
  "ironrdp-dvc",
@@ -1681,7 +1675,7 @@ dependencies = [
 [[package]]
 name = "ironrdp-graphics"
 version = "0.11.0"
-source = "git+https://github.com/Devolutions/IronRDP?rev=4e17a40ba8236cf26d104078dba655d57a643eb7#4e17a40ba8236cf26d104078dba655d57a643eb7"
+source = "git+https://github.com/Devolutions/IronRDP?rev=cd80af3f3709bf630ed061ca3e1166a72d60e916#cd80af3f3709bf630ed061ca3e1166a72d60e916"
 dependencies = [
  "bit_field",
  "bitflags 2.13.2",
@@ -1698,7 +1692,7 @@ dependencies = [
 [[package]]
 name = "ironrdp-pdu"
 version = "0.11.0"
-source = "git+https://github.com/Devolutions/IronRDP?rev=4e17a40ba8236cf26d104078dba655d57a643eb7#4e17a40ba8236cf26d104078dba655d57a643eb7"
+source = "git+https://github.com/Devolutions/IronRDP?rev=cd80af3f3709bf630ed061ca3e1166a72d60e916#cd80af3f3709bf630ed061ca3e1166a72d60e916"
 dependencies = [
  "bit_field",
  "bitflags 2.13.2",
@@ -1721,7 +1715,7 @@ dependencies = [
 [[package]]
 name = "ironrdp-rail"
 version = "0.3.0"
-source = "git+https://github.com/Devolutions/IronRDP?rev=4e17a40ba8236cf26d104078dba655d57a643eb7#4e17a40ba8236cf26d104078dba655d57a643eb7"
+source = "git+https://github.com/Devolutions/IronRDP?rev=cd80af3f3709bf630ed061ca3e1166a72d60e916#cd80af3f3709bf630ed061ca3e1166a72d60e916"
 dependencies = [
  "ironrdp-core",
  "ironrdp-svc",
@@ -1730,7 +1724,7 @@ dependencies = [
 [[package]]
 name = "ironrdp-rdpdr"
 version = "0.9.0"
-source = "git+https://github.com/Devolutions/IronRDP?rev=4e17a40ba8236cf26d104078dba655d57a643eb7#4e17a40ba8236cf26d104078dba655d57a643eb7"
+source = "git+https://github.com/Devolutions/IronRDP?rev=cd80af3f3709bf630ed061ca3e1166a72d60e916#cd80af3f3709bf630ed061ca3e1166a72d60e916"
 dependencies = [
  "bitflags 2.13.2",
  "getrandom 0.3.4",
@@ -1744,7 +1738,7 @@ dependencies = [
 [[package]]
 name = "ironrdp-rdpeai"
 version = "0.2.0"
-source = "git+https://github.com/Devolutions/IronRDP?rev=4e17a40ba8236cf26d104078dba655d57a643eb7#4e17a40ba8236cf26d104078dba655d57a643eb7"
+source = "git+https://github.com/Devolutions/IronRDP?rev=cd80af3f3709bf630ed061ca3e1166a72d60e916#cd80af3f3709bf630ed061ca3e1166a72d60e916"
 dependencies = [
  "ironrdp-core",
  "ironrdp-dvc",
@@ -1757,7 +1751,7 @@ dependencies = [
 [[package]]
 name = "ironrdp-rdpei"
 version = "0.3.0"
-source = "git+https://github.com/Devolutions/IronRDP?rev=4e17a40ba8236cf26d104078dba655d57a643eb7#4e17a40ba8236cf26d104078dba655d57a643eb7"
+source = "git+https://github.com/Devolutions/IronRDP?rev=cd80af3f3709bf630ed061ca3e1166a72d60e916#cd80af3f3709bf630ed061ca3e1166a72d60e916"
 dependencies = [
  "bitflags 2.13.2",
  "ironrdp-core",
@@ -1770,7 +1764,7 @@ dependencies = [
 [[package]]
 name = "ironrdp-rdpemt"
 version = "0.1.0"
-source = "git+https://github.com/Devolutions/IronRDP?rev=4e17a40ba8236cf26d104078dba655d57a643eb7#4e17a40ba8236cf26d104078dba655d57a643eb7"
+source = "git+https://github.com/Devolutions/IronRDP?rev=cd80af3f3709bf630ed061ca3e1166a72d60e916#cd80af3f3709bf630ed061ca3e1166a72d60e916"
 dependencies = [
  "ironrdp-core",
  "ironrdp-error",
@@ -1781,7 +1775,7 @@ dependencies = [
 [[package]]
 name = "ironrdp-rdpetxt"
 version = "0.1.0"
-source = "git+https://github.com/Devolutions/IronRDP?rev=4e17a40ba8236cf26d104078dba655d57a643eb7#4e17a40ba8236cf26d104078dba655d57a643eb7"
+source = "git+https://github.com/Devolutions/IronRDP?rev=cd80af3f3709bf630ed061ca3e1166a72d60e916#cd80af3f3709bf630ed061ca3e1166a72d60e916"
 dependencies = [
  "ironrdp-core",
  "ironrdp-dvc",
@@ -1794,7 +1788,7 @@ dependencies = [
 [[package]]
 name = "ironrdp-rdpeudp"
 version = "0.1.0"
-source = "git+https://github.com/Devolutions/IronRDP?rev=4e17a40ba8236cf26d104078dba655d57a643eb7#4e17a40ba8236cf26d104078dba655d57a643eb7"
+source = "git+https://github.com/Devolutions/IronRDP?rev=cd80af3f3709bf630ed061ca3e1166a72d60e916#cd80af3f3709bf630ed061ca3e1166a72d60e916"
 dependencies = [
  "bitflags 2.13.2",
  "ironrdp-core",
@@ -1805,7 +1799,7 @@ dependencies = [
 [[package]]
 name = "ironrdp-rdpeudp-tokio"
 version = "0.2.0"
-source = "git+https://github.com/Devolutions/IronRDP?rev=4e17a40ba8236cf26d104078dba655d57a643eb7#4e17a40ba8236cf26d104078dba655d57a643eb7"
+source = "git+https://github.com/Devolutions/IronRDP?rev=cd80af3f3709bf630ed061ca3e1166a72d60e916#cd80af3f3709bf630ed061ca3e1166a72d60e916"
 dependencies = [
  "bytes",
  "ironrdp-async",
@@ -1824,7 +1818,7 @@ dependencies = [
 [[package]]
 name = "ironrdp-rdpsnd"
 version = "0.11.0"
-source = "git+https://github.com/Devolutions/IronRDP?rev=4e17a40ba8236cf26d104078dba655d57a643eb7#4e17a40ba8236cf26d104078dba655d57a643eb7"
+source = "git+https://github.com/Devolutions/IronRDP?rev=cd80af3f3709bf630ed061ca3e1166a72d60e916#cd80af3f3709bf630ed061ca3e1166a72d60e916"
 dependencies = [
  "bitflags 2.13.2",
  "ironrdp-core",
@@ -1838,7 +1832,7 @@ dependencies = [
 [[package]]
 name = "ironrdp-server"
 version = "0.14.0"
-source = "git+https://github.com/Devolutions/IronRDP?rev=4e17a40ba8236cf26d104078dba655d57a643eb7#4e17a40ba8236cf26d104078dba655d57a643eb7"
+source = "git+https://github.com/Devolutions/IronRDP?rev=cd80af3f3709bf630ed061ca3e1166a72d60e916#cd80af3f3709bf630ed061ca3e1166a72d60e916"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1877,7 +1871,7 @@ dependencies = [
 [[package]]
 name = "ironrdp-str"
 version = "0.2.1"
-source = "git+https://github.com/Devolutions/IronRDP?rev=4e17a40ba8236cf26d104078dba655d57a643eb7#4e17a40ba8236cf26d104078dba655d57a643eb7"
+source = "git+https://github.com/Devolutions/IronRDP?rev=cd80af3f3709bf630ed061ca3e1166a72d60e916#cd80af3f3709bf630ed061ca3e1166a72d60e916"
 dependencies = [
  "bytemuck",
  "ironrdp-core",
@@ -1886,7 +1880,7 @@ dependencies = [
 [[package]]
 name = "ironrdp-svc"
 version = "0.10.0"
-source = "git+https://github.com/Devolutions/IronRDP?rev=4e17a40ba8236cf26d104078dba655d57a643eb7#4e17a40ba8236cf26d104078dba655d57a643eb7"
+source = "git+https://github.com/Devolutions/IronRDP?rev=cd80af3f3709bf630ed061ca3e1166a72d60e916#cd80af3f3709bf630ed061ca3e1166a72d60e916"
 dependencies = [
  "bitflags 2.13.2",
  "ironrdp-core",
@@ -1896,7 +1890,7 @@ dependencies = [
 [[package]]
 name = "ironrdp-tls"
 version = "0.3.0"
-source = "git+https://github.com/Devolutions/IronRDP?rev=4e17a40ba8236cf26d104078dba655d57a643eb7#4e17a40ba8236cf26d104078dba655d57a643eb7"
+source = "git+https://github.com/Devolutions/IronRDP?rev=cd80af3f3709bf630ed061ca3e1166a72d60e916#cd80af3f3709bf630ed061ca3e1166a72d60e916"
 dependencies = [
  "rustls-native-certs",
  "tokio",
@@ -1906,7 +1900,7 @@ dependencies = [
 [[package]]
 name = "ironrdp-tokio"
 version = "0.12.0"
-source = "git+https://github.com/Devolutions/IronRDP?rev=4e17a40ba8236cf26d104078dba655d57a643eb7#4e17a40ba8236cf26d104078dba655d57a643eb7"
+source = "git+https://github.com/Devolutions/IronRDP?rev=cd80af3f3709bf630ed061ca3e1166a72d60e916#cd80af3f3709bf630ed061ca3e1166a72d60e916"
 dependencies = [
  "ironrdp-async",
  "ironrdp-connector",
@@ -2326,7 +2320,7 @@ dependencies = [
  "aes",
  "aes-gcm",
  "aes-kw",
- "base64 0.23.1",
+ "base64",
  "cbc",
  "crypto-bigint",
  "crypto-common 0.2.2",
@@ -2391,7 +2385,7 @@ version = "0.15.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "98dd311a5e525d1200365273a509b9d07bccf3481aaa901047fdca19830ca721"
 dependencies = [
- "base64 0.23.1",
+ "base64",
  "crypto-bigint",
  "oid",
  "picky-asn1",
@@ -2790,11 +2784,11 @@ dependencies = [
 
 [[package]]
 name = "reqwest"
-version = "0.12.28"
+version = "0.13.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eddd3ca559203180a307f12d114c268abf583f59b03cb906fd0b3ff8646c1147"
+checksum = "16a1cfa75cc186dd73d5818e510e042e40927bccc9c236b061cea97e1eb08029"
 dependencies = [
- "base64 0.22.1",
+ "base64",
  "bytes",
  "futures-core",
  "h2",
@@ -2808,9 +2802,6 @@ dependencies = [
  "log",
  "percent-encoding",
  "pin-project-lite",
- "serde",
- "serde_json",
- "serde_urlencoded",
  "sync_wrapper",
  "tokio",
  "tower",
@@ -2983,12 +2974,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
-name = "ryu"
-version = "1.0.23"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
-
-[[package]]
 name = "safe_arch"
 version = "0.7.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3115,18 +3100,6 @@ dependencies = [
  "serde",
  "serde_core",
  "zmij",
-]
-
-[[package]]
-name = "serde_urlencoded"
-version = "0.7.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d3491c14715ca2294c4d6a88f15e84739788c1d030eed8c110436aafdaa2f3fd"
-dependencies = [
- "form_urlencoded",
- "itoa",
- "ryu",
- "serde",
 ]
 
 [[package]]

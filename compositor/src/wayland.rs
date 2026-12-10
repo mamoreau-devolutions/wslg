@@ -159,6 +159,89 @@ impl Events {
     }
 }
 
+/// A move or resize the compositor performs itself, on a desktop, until the button is released.
+/// With RemoteApp the client's window manager does it.
+struct LocalDrag {
+    surface: WlSurface,
+    kind: MoveSizeType,
+    /// Where the pointer was when the drag started.
+    start: Point<f64, Logical>,
+    /// The window surface's position and size when the drag started.
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    /// The surface's smallest and largest sizes; zero is unconstrained.
+    min_size: (u32, u32),
+    max_size: (u32, u32),
+}
+
+impl LocalDrag {
+    /// Where the window surface goes, and its size, with the pointer at `location`.
+    fn rect_at(&self, location: Point<f64, Logical>) -> (i32, i32, u32, u32) {
+        #[expect(clippy::cast_possible_truncation, reason = "a distance on the desktop")]
+        let delta = (
+            (location.x - self.start.x).round() as i32,
+            (location.y - self.start.y).round() as i32,
+        );
+        drag_rect(
+            self.kind,
+            (self.x, self.y, self.width, self.height),
+            delta,
+            self.min_size,
+            self.max_size,
+        )
+    }
+}
+
+/// Where a window at `start` (x, y, width, height) goes, and its size, when a move or resize of
+/// `kind` has the pointer `delta` from where it started. Sizes stay within `min_size` and
+/// `max_size`, where zero is unconstrained, and resizing from the left or top keeps the opposite
+/// edge in place.
+fn drag_rect(
+    kind: MoveSizeType,
+    start: (i32, i32, i32, i32),
+    delta: (i32, i32),
+    min_size: (u32, u32),
+    max_size: (u32, u32),
+) -> (i32, i32, u32, u32) {
+    let (x, y, width, height) = start;
+    let (dx, dy) = delta;
+    if kind == MoveSizeType::Move {
+        let to_u32 = |value: i32| u32::try_from(value).unwrap_or(1);
+        return (x + dx, y + dy, to_u32(width), to_u32(height));
+    }
+    let (left, right, top, bottom) = match kind {
+        MoveSizeType::Left => (true, false, false, false),
+        MoveSizeType::Right => (false, true, false, false),
+        MoveSizeType::Top => (false, false, true, false),
+        MoveSizeType::Bottom => (false, false, false, true),
+        MoveSizeType::TopLeft => (true, false, true, false),
+        MoveSizeType::TopRight => (false, true, true, false),
+        MoveSizeType::BottomLeft => (true, false, false, true),
+        MoveSizeType::BottomRight => (false, true, false, true),
+        _ => (false, false, false, false),
+    };
+    let constrain = |size: i32, min: u32, max: u32| {
+        let size = u32::try_from(size).unwrap_or(0).max(min.max(1));
+        if max > 0 { size.min(max) } else { size }
+    };
+    // Dragging the far edge grows the window by the pointer's travel; the near edge shrinks it.
+    let travel = |far: bool, near: bool, delta: i32| match (far, near) {
+        (true, _) => delta,
+        (_, true) => -delta,
+        _ => 0,
+    };
+    let new_width = width + travel(right, left, dx);
+    let new_height = height + travel(bottom, top, dy);
+    let new_width = constrain(new_width, min_size.0, max_size.0);
+    let new_height = constrain(new_height, min_size.1, max_size.1);
+    let to_i32 = |value: u32| i32::try_from(value).unwrap_or(i32::MAX);
+    let new_x = if left { x + width - to_i32(new_width) } else { x };
+    let new_y = if top { y + height - to_i32(new_height) } else { y };
+    (new_x, new_y, new_width, new_height)
+}
+
 /// The pointer's shape over the parts of windows the compositor draws, instead of the app's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FrameCursor {
@@ -254,6 +337,13 @@ struct State {
     last_frame: Instant,
     /// The window IDs of the last stacking order sent, from the bottom up.
     sent_stack: Vec<u32>,
+    /// Whether the client connected for a desktop rather than RemoteApp windows.
+    desktop_mode: bool,
+    /// The move or resize the compositor performs itself, on a desktop.
+    local_drag: Option<LocalDrag>,
+    /// Where the left button was last pressed: a drag starts from there, as apps ask to move only
+    /// once the pointer has gone past their drag threshold.
+    left_press_location: Point<f64, Logical>,
 }
 
 #[expect(clippy::large_enum_variant, reason = "one per window, so the size does not matter")]
@@ -469,6 +559,9 @@ pub(crate) fn run(
         frame_timer: false,
         last_frame: Instant::now(),
         sent_stack: Vec::new(),
+        desktop_mode: false,
+        local_drag: None,
+        left_press_location: (0.0, 0.0).into(),
     };
 
     if let Some(display) = xwayland_display {
@@ -534,6 +627,13 @@ impl State {
                 let (left, top) = crate::ClientMonitor::desktop_origin(&self.client_monitors);
                 let (x, y) = (f64::from(i32::from(x) + left), f64::from(i32::from(y) + top));
                 self.pointer_location = (x / scale, y / scale).into();
+                if let Some(drag) = &self.local_drag {
+                    // The window follows the pointer; apps see no motion meanwhile.
+                    let (x, y, width, height) = drag.rect_at(self.pointer_location);
+                    let surface = drag.surface.clone();
+                    self.place(&surface, x, y, width, height);
+                    return;
+                }
                 // Over a title bar or a resizing edge the pointer leaves the app, and shows what
                 // pressing there does.
                 let frame = if self.dnd_icon.is_some() {
@@ -561,6 +661,9 @@ impl State {
             InputEvent::Button { button, pressed } => {
                 if button == BTN_LEFT {
                     self.left_button_down = pressed;
+                    if pressed {
+                        self.left_press_location = self.pointer_location;
+                    }
                 }
                 if pressed
                     && button == BTN_LEFT
@@ -592,6 +695,10 @@ impl State {
                         self.focus(&surface, serial);
                     }
                 } else {
+                    if button == BTN_LEFT && self.local_drag.take().is_some() {
+                        // The app gets the release, as after the client's own moves.
+                        self.move_size = None;
+                    }
                     if std::mem::take(&mut self.swallow_release) {
                         return;
                     }
@@ -742,6 +849,31 @@ impl State {
             InputEvent::Desktop { width, height } => {
                 self.client_desktop = (width, height);
                 self.apply_desktop();
+                if self.desktop_mode {
+                    self.client_work_area = (0, 0, width, height);
+                    self.apply_work_area();
+                }
+            }
+            InputEvent::DesktopMode { enabled } => {
+                info!(enabled, "Desktop mode");
+                self.desktop_mode = enabled;
+                self.local_drag = None;
+                if enabled {
+                    // No taskbar takes part of the desktop: maximized windows fill it, and minimized
+                    // ones come back, since nothing could show them again.
+                    let (width, height) = self.client_desktop;
+                    self.client_work_area = (0, 0, width, height);
+                    self.apply_work_area();
+                    let minimized: Vec<WlSurface> = self
+                        .windows
+                        .iter()
+                        .filter(|(_, window)| window.show == WindowShow::Minimized)
+                        .map(|(surface, _)| surface.clone())
+                        .collect();
+                    for surface in minimized {
+                        self.set_show(&surface, WindowShow::Normal);
+                    }
+                }
             }
             InputEvent::Scale { scale } => self.set_scale(scale),
             InputEvent::KeyboardLayout { layout, keyboard } => {
@@ -1615,6 +1747,8 @@ impl State {
         window.x = x;
         window.y = y;
         window.pending_move = true;
+        // The window is now placed from where the pointer is, which the move continues from.
+        self.left_press_location = self.pointer_location;
         let id = window.id;
         if let Role::X11 { surface: x11, .. } = &window.role {
             let x11 = x11.clone();
@@ -1641,6 +1775,11 @@ impl State {
 
     /// Minimizes, maximizes or restores a toplevel.
     fn set_show(&mut self, surface: &WlSurface, show: WindowShow) {
+        if self.desktop_mode && show == WindowShow::Minimized {
+            // A desktop has no taskbar to bring a minimized window back from.
+            debug!("Not minimizing on a desktop");
+            return;
+        }
         if let Some((window, false)) = self.x11_of(surface) {
             self.set_show_x11(surface, &window, show);
             return;
@@ -1771,6 +1910,30 @@ impl State {
             };
             (axis(size.w, margin_width), axis(size.h, margin_height))
         };
+        if self.desktop_mode {
+            // On a desktop there is no client window manager: the compositor follows the pointer.
+            if !matches!(kind, MoveSizeType::KeyMove | MoveSizeType::KeySize) {
+                debug!(id = window.id, ?kind, "Local move or resize");
+                // The window keeps under the pointer the point that was pressed.
+                let start = if self.left_button_down {
+                    self.left_press_location
+                } else {
+                    self.pointer_location
+                };
+                self.local_drag = Some(LocalDrag {
+                    surface: surface.clone(),
+                    kind,
+                    start,
+                    x: window.x,
+                    y: window.y,
+                    width: to_i32(window.width),
+                    height: to_i32(window.height),
+                    min_size: grow(min),
+                    max_size: grow(max),
+                });
+            }
+            return;
+        }
         debug!(id = window.id, ?kind, x, y, "Interactive move or resize");
         let _ = self.events.send(WindowEvent::MoveSizeStart {
             id: window.id,
@@ -3110,6 +3273,39 @@ mod tests {
     use smithay::utils::{Buffer, Logical, Rectangle};
 
     use super::*;
+
+    // oracle: a move adds the pointer's travel to the position and keeps the size.
+    #[test]
+    fn a_desktop_move_follows_the_pointer() {
+        let rect = drag_rect(MoveSizeType::Move, (100, 50, 400, 300), (-30, 20), (0, 0), (0, 0));
+        assert_eq!(rect, (70, 70, 400, 300));
+    }
+
+    // oracle: dragging the bottom-right corner grows both sizes by the pointer's travel; the
+    // top-left corner stays.
+    #[test]
+    fn a_desktop_resize_from_the_bottom_right_grows_the_window() {
+        let rect = drag_rect(MoveSizeType::BottomRight, (100, 50, 400, 300), (40, 25), (0, 0), (0, 0));
+        assert_eq!(rect, (100, 50, 440, 325));
+    }
+
+    // oracle: dragging the left or top edge keeps the right and bottom edges where they were
+    // (100 + 400 = 500, 50 + 300 = 350).
+    #[test]
+    fn a_desktop_resize_from_the_top_left_keeps_the_opposite_edges() {
+        let rect = drag_rect(MoveSizeType::TopLeft, (100, 50, 400, 300), (30, -10), (0, 0), (0, 0));
+        assert_eq!(rect, (130, 40, 370, 310));
+    }
+
+    // oracle: the window's minimum and maximum sizes bound the resize; the kept edge stays put
+    // (right edge 500 - minimum 350 = 150).
+    #[test]
+    fn a_desktop_resize_stays_within_the_window_size_limits() {
+        let shrunk = drag_rect(MoveSizeType::Left, (100, 50, 400, 300), (200, 0), (350, 0), (0, 0));
+        assert_eq!(shrunk, (150, 50, 350, 300));
+        let grown = drag_rect(MoveSizeType::Bottom, (100, 50, 400, 300), (0, 500), (0, 0), (0, 600));
+        assert_eq!(grown, (100, 50, 400, 600));
+    }
 
     #[test]
     fn subsurfaces_blend_over_their_window_within_its_bounds() {

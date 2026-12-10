@@ -41,6 +41,12 @@ section of `%USERPROFILE%\.wslgconfig`. It takes the same Wayland socket, vsock 
   (2 at 200%). Apps draw at the scale (GTK sharp at 2x; X11 apps doubled), and input, positions,
   cursors and title bars follow it. With `WESTON_RDP_FRACTIONAL_HI_DPI_SCALING`, the exact factor
   applies (1.5 at 150%): apps draw at the whole part and their content is resized smoothly.
+- **Desktop mode**: a client that connects without RemoteApp (no `INFO_RAIL`, as with WSLg's
+  `wslg_desktop.rdp`, which WSLGd uses when `WSL2_WESTON_SHELL_DESKTOP=1`) gets one desktop
+  instead of RemoteApp windows: the compositor stacks the windows over a plain background, sends
+  the changed areas through the graphics pipeline, and moves and resizes windows itself. The
+  topmost window is the active one; minimizing is turned off, as there is no taskbar to restore
+  from. The client's alternate shell, if it names one, is run at connection.
 - **Launching**: a RAIL Execute request runs its program through the shell, in the system distro,
   as Weston does.
 - **X11 apps** (`--xwayland`, which WSLGd passes): Xwayland runs rootless with Smithay's window
@@ -81,6 +87,8 @@ display may sleep (RAIL Power Display Request); input wakes it.
 
 - The IME composition window at the caret of X11 apps: they report no caret, so the client
   composes where its input method puts it.
+- In desktop mode: resizing the desktop with the client (Display Control), which makes
+  ironrdp-viewer reconnect once; more than one monitor; a launcher or taskbar.
 
 ## Options
 

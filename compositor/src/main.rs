@@ -1,5 +1,6 @@
 //! WSLg compositor: a headless Wayland compositor that shows each toplevel window as a RemoteApp
-//! window of the RDP client on the Windows host.
+//! window of the RDP client on the Windows host, or, for a client that connects without RemoteApp,
+//! draws them all on one desktop.
 //!
 //! The Wayland side runs on the main thread in Smithay's event loop. The RDP side runs on a Tokio
 //! runtime in its own thread. They talk through channels: window events flow from Wayland to RDP,
@@ -9,6 +10,7 @@ mod applist;
 mod audio;
 mod clipboard;
 mod decoration;
+mod desktop;
 mod gfxredir;
 mod keymap;
 mod rail;
@@ -363,6 +365,11 @@ pub(crate) enum InputEvent {
     /// The scale for the client's desktop scale factor.
     Scale {
         scale: crate::scale::ClientScale,
+    },
+    /// The client connected for a whole desktop (`true`) or for RemoteApp windows. On a desktop the
+    /// compositor moves and resizes windows itself, and maximized windows fill the desktop.
+    DesktopMode {
+        enabled: bool,
     },
 }
 

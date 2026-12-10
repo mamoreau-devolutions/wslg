@@ -1,7 +1,9 @@
 //! The RDP side: an IronRDP server on vsock that presents Wayland toplevels as RemoteApp windows.
 //!
 //! Windows are Enhanced RemoteApp windows: each has a RAIL window order for its frame and a graphics
-//! pipeline surface mapped to it for its content ([MS-RDPEGFX] 2.2.2.20).
+//! pipeline surface mapped to it for its content ([MS-RDPEGFX] 2.2.2.20). A client that connects
+//! without RemoteApp gets a desktop instead: one graphics pipeline surface on its output, which the
+//! windows are drawn on (see [`crate::desktop`]).
 //!
 //! [MS-RDPEGFX]: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx
 
@@ -88,6 +90,8 @@ pub(crate) async fn run(
     launch_env: Vec<(String, String)>,
 ) -> anyhow::Result<()> {
     let (rail_tx, rail_rx) = mpsc::unbounded_channel();
+    let (connected_tx, connected_rx) = mpsc::unbounded_channel();
+    let (redraw_tx, redraw_rx) = mpsc::unbounded_channel();
     let (text_input_tx, text_input_replies) = mpsc::unbounded_channel();
     let text_input = TextInputServerHandle::new(Box::new(crate::text_input::Handler::new(text_input_tx)));
     let gfx = Arc::new(Mutex::new(None::<GfxServerHandle>));
@@ -115,6 +119,7 @@ pub(crate) async fn run(
             input: input.clone(),
             gfx: Arc::clone(&gfx),
             pointer: Arc::new(tokio::sync::Mutex::new(pointer_rx)),
+            redraw: redraw_tx,
         })
         .with_remote_app(Some(RemoteAppCapabilities {
             rail: Rail {
@@ -129,7 +134,10 @@ pub(crate) async fn run(
                 num_icon_cache_entries: 12,
             },
         }))
-        .with_connection_handler(Some(Box::new(Connection { input: input.clone() })))
+        .with_connection_handler(Some(Box::new(Connection {
+            input: input.clone(),
+            connected: connected_tx,
+        })))
         .with_static_channel_factory(Box::new(RailFactory { events: rail_tx }))
         .with_dynamic_channel_factory(Box::new(text_input.clone()))
         .with_gfx_factory(Some(Box::new(GfxFactory)))
@@ -169,7 +177,14 @@ pub(crate) async fn run(
                 crate::text_input::TextInput::new(text_input),
             )
         }
-        .run(windows, rail_rx, redirection_rx, text_input_replies),
+        .run(Receivers {
+            windows,
+            rail: rail_rx,
+            redirection: redirection_rx,
+            text_input_replies,
+            connected: connected_rx,
+            redraw: redraw_rx,
+        }),
     );
 
     let mut source = VsockSource::new(listener)?;
@@ -243,13 +258,34 @@ impl GraphicsPipelineHandler for GfxHandler {
     }
 }
 
-/// Hands what the client says of itself when it connects to the Wayland side.
+/// A client connected, for RemoteApp windows or for a desktop.
+#[derive(Debug)]
+struct Connected {
+    /// Whether the client asked for RemoteApp (`INFO_RAIL`, [MS-RDPBCGR] 2.2.1.11.1.1).
+    ///
+    /// [MS-RDPBCGR]: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr
+    remote_app: bool,
+    /// The program the client asked to start instead of a shell, if any; run on a desktop.
+    alternate_shell: String,
+}
+
+/// Hands what the client says of itself when it connects to the Wayland side and the session.
 struct Connection {
     input: InputSender,
+    connected: UnboundedSender<Connected>,
 }
 
 impl ConnectionHandler for Connection {
     fn on_connection_info(&mut self, info: &ConnectionInfo) {
+        let remote_app = info
+            .client_info_flags
+            .contains(ironrdp_pdu::rdp::client_info::ClientInfoFlags::RAIL);
+        info!(remote_app, "Client connected");
+        let _ = self.input.send(InputEvent::DesktopMode { enabled: !remote_app });
+        let _ = self.connected.send(Connected {
+            remote_app,
+            alternate_shell: info.alternate_shell.clone(),
+        });
         info!(
             layout = format_args!("{:08X}", info.keyboard_layout),
             keyboard_type = info.keyboard_type.0,
@@ -290,6 +326,8 @@ struct Display {
     gfx: Arc<Mutex<Option<GfxServerHandle>>>,
     /// Pointer shapes from the session.
     pointer: Arc<tokio::sync::Mutex<UnboundedReceiver<DisplayUpdate>>>,
+    /// Where the session learns that a desktop client wants its screen drawn again.
+    redraw: UnboundedSender<()>,
 }
 
 #[async_trait::async_trait]
@@ -312,6 +350,11 @@ impl RdpServerDisplay for Display {
         Ok(Box::new(PointerUpdates {
             pointer: Arc::clone(&self.pointer),
         }))
+    }
+
+    fn request_redraw(&mut self, area: ironrdp_pdu::geometry::InclusiveRectangle) {
+        debug!(?area, "Client asked for the desktop again");
+        let _ = self.redraw.send(());
     }
 }
 
@@ -474,6 +517,46 @@ impl Redirection {
     }
 }
 
+/// The desktop a desktop client is shown: what is drawn on it, and the part the client lacks.
+struct DesktopView {
+    canvas: crate::desktop::Canvas,
+    /// The graphics pipeline surface on the client's output, once created.
+    surface: Option<u16>,
+    /// What each window covered when last drawn, which is drawn again when it moves or goes.
+    drawn: HashMap<u32, Rect>,
+    /// Parts of the desktop drawn but not sent yet.
+    unsent: Vec<Rect>,
+}
+
+impl DesktopView {
+    fn new(size: (u32, u32)) -> Self {
+        let canvas = crate::desktop::Canvas::new(size.0, size.1);
+        let whole = canvas.bounds();
+        Self {
+            canvas,
+            surface: None,
+            drawn: HashMap::new(),
+            unsent: vec![whole],
+        }
+    }
+}
+
+/// A desktop rectangle encoded for the graphics pipeline.
+enum DesktopTile {
+    Planar(Vec<u8>),
+    Raw(Vec<u8>),
+}
+
+/// What the session listens to.
+struct Receivers {
+    windows: UnboundedReceiver<WindowEvent>,
+    rail: UnboundedReceiver<RailEvent>,
+    redirection: UnboundedReceiver<GfxRedirEvent>,
+    text_input_replies: UnboundedReceiver<()>,
+    connected: UnboundedReceiver<Connected>,
+    redraw: UnboundedReceiver<()>,
+}
+
 /// A move or resize the client performs locally ([MS-RDPERP] 1.3.2.5).
 ///
 /// [MS-RDPERP]: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdperp
@@ -541,6 +624,10 @@ struct Session {
     /// The text input channels, and where the app with the keyboard takes text.
     text_input: crate::text_input::TextInput,
     text_input_area: Option<crate::TextInputArea>,
+    /// Whether the client connected for a desktop rather than RemoteApp windows.
+    desktop_mode: bool,
+    /// The desktop drawn for a desktop client.
+    view: Option<DesktopView>,
 }
 
 impl Session {
@@ -603,16 +690,20 @@ impl Session {
             start: Instant::now(),
             text_input,
             text_input_area: None,
+            desktop_mode: false,
+            view: None,
         }
     }
 
-    async fn run(
-        mut self,
-        mut windows: UnboundedReceiver<WindowEvent>,
-        mut rail: UnboundedReceiver<RailEvent>,
-        mut redirection: UnboundedReceiver<GfxRedirEvent>,
-        mut text_input_replies: UnboundedReceiver<()>,
-    ) {
+    async fn run(mut self, receivers: Receivers) {
+        let Receivers {
+            mut windows,
+            mut rail,
+            mut redirection,
+            mut text_input_replies,
+            mut connected,
+            mut redraw,
+        } = receivers;
         let mut icons = self.icon_receiver.take().expect("a session runs once");
         let mut applist = self.applist_receiver.take().expect("a session runs once");
         let (apps_tx, mut apps) = mpsc::unbounded_channel();
@@ -638,6 +729,12 @@ impl Session {
                 Some(event) = rail.recv() => self.on_rail_event(event),
                 Some(event) = redirection.recv() => self.on_redirection_event(event),
                 Some(()) = text_input_replies.recv() => self.text_input.flush(&self.events),
+                Some(event) = connected.recv() => self.on_connected(event),
+                Some(()) = redraw.recv() => {
+                    if let Some(view) = &mut self.view {
+                        view.unsent = vec![view.canvas.bounds()];
+                    }
+                }
                 _ = tick.tick() => {
                     self.end_stale_move_size();
                     self.update_display_power();
@@ -648,6 +745,55 @@ impl Session {
                 }
             }
             self.flush();
+        }
+    }
+
+    /// A client connected. A RemoteApp client gets its windows once its RemoteApp handshake is done;
+    /// a desktop client gets the desktop drawn from now on, and the program it asked to start.
+    fn on_connected(&mut self, connected: Connected) {
+        self.desktop_mode = !connected.remote_app;
+        // A new connection has a new graphics pipeline, without the old desktop surface.
+        self.view = None;
+        if !self.desktop_mode {
+            return;
+        }
+        info!("Desktop session");
+        self.rail_ready = false;
+        self.move_size = None;
+        for window in self.windows.values_mut() {
+            window.created = false;
+            window.app_id_requested = false;
+            window.associated = false;
+            window.surface = None;
+            window.shared = None;
+            window.present_pending = false;
+            window.dirty = window.pixels.is_some();
+            window.damage = None;
+        }
+        self.follow_active_window();
+        if let Some(shape) = self.cursor.clone() {
+            self.send_cursor(shape);
+        }
+        let shell = connected.alternate_shell.trim();
+        if !shell.is_empty() {
+            self.launch(shell, "");
+        }
+    }
+
+    /// On a desktop the topmost window is the active one, which the title bars the compositor
+    /// draws show; with RemoteApp the client says which is.
+    fn follow_active_window(&mut self) {
+        let top = self.stack.iter().rev().copied().find(|id| {
+            self.windows
+                .get(id)
+                .is_some_and(|window| !window.popup && window.show != WindowShow::Minimized)
+        });
+        for (&id, window) in &mut self.windows {
+            let active = Some(id) == top;
+            if window.decorated && window.active != active {
+                window.active = active;
+                recompose(window);
+            }
         }
     }
 
@@ -1264,6 +1410,9 @@ impl Session {
             WindowEvent::Stack { ids } => {
                 self.stack = ids;
                 self.stack_dirty = true;
+                if self.desktop_mode {
+                    self.follow_active_window();
+                }
             }
             WindowEvent::Destroyed { id } => {
                 if self.move_size.as_ref().is_some_and(|move_size| move_size.id == id) {
@@ -1308,9 +1457,193 @@ impl Session {
         self.gfx.lock().expect("gfx handle lock").clone()
     }
 
+    /// Draws the parts of the desktop that changed and sends them, for a desktop client: where windows
+    /// changed content, and where they appeared, moved, went or changed places in the stack.
+    fn flush_desktop(&mut self) {
+        let Some(gfx) = self.gfx() else {
+            return;
+        };
+        if !gfx.lock().expect("gfx lock").is_ready() {
+            return;
+        }
+        let desktop = *self.desktop.lock().expect("desktop size lock");
+        let size = (u32::from(desktop.width), u32::from(desktop.height));
+        let mut stale_surface = None;
+        if self.view.as_ref().is_some_and(|view| view.canvas.size() != size) {
+            stale_surface = self.view.take().and_then(|view| view.surface);
+        }
+        let Self {
+            windows,
+            stack,
+            stack_dirty,
+            view,
+            ..
+        } = self;
+        let view = view.get_or_insert_with(|| DesktopView::new(size));
+
+        let mut damage = Vec::new();
+        view.drawn.retain(|id, area| {
+            let kept = windows.contains_key(id);
+            if !kept {
+                damage.push(*area);
+            }
+            kept
+        });
+        for (&id, window) in windows.iter_mut() {
+            let area = if window.pixels.is_some() && window.show != WindowShow::Minimized {
+                crate::desktop::clip(window.x, window.y, window.width, window.height, size)
+            } else {
+                None
+            };
+            let previous = match area {
+                Some(area) => view.drawn.insert(id, area),
+                None => view.drawn.remove(&id),
+            };
+            if previous != area {
+                damage.extend(previous);
+                damage.extend(area);
+            } else if window.dirty
+                && let Some(area) = area
+            {
+                match window.damage.take() {
+                    None => damage.push(area),
+                    Some(rects) => damage.extend(rects.iter().filter_map(|rect| {
+                        let offset = |value: u32| i32::try_from(value).unwrap_or(i32::MAX);
+                        crate::desktop::clip(
+                            window.x.saturating_add(offset(rect.x)),
+                            window.y.saturating_add(offset(rect.y)),
+                            rect.width,
+                            rect.height,
+                            size,
+                        )
+                    })),
+                }
+            }
+            window.dirty = false;
+            window.damage = Some(Vec::new());
+        }
+        if std::mem::take(stack_dirty) {
+            damage.extend(view.drawn.values().copied());
+        }
+        if damage.len() > MAX_PENDING_RECTS {
+            damage = Rect::bounds(&damage).into_iter().collect();
+        }
+
+        if !damage.is_empty() {
+            let mut order: Vec<u32> = stack.iter().copied().filter(|id| windows.contains_key(id)).collect();
+            for &id in windows.keys() {
+                if !order.contains(&id) {
+                    order.push(id);
+                }
+            }
+            let layers: Vec<crate::desktop::Layer<'_>> = order
+                .iter()
+                .filter_map(|id| {
+                    let window = windows.get(id).filter(|window| window.show != WindowShow::Minimized)?;
+                    Some(crate::desktop::Layer {
+                        x: window.x,
+                        y: window.y,
+                        width: window.width,
+                        height: window.height,
+                        pixels: window.pixels.as_deref()?,
+                    })
+                })
+                .collect();
+            for &rect in &damage {
+                view.canvas.paint(rect, &layers);
+            }
+            view.unsent.extend(damage);
+            if view.unsent.len() > MAX_PENDING_RECTS {
+                view.unsent = Rect::bounds(&view.unsent).into_iter().collect();
+            }
+        }
+
+        {
+            let mut server = gfx.lock().expect("gfx lock");
+            if let Some(surface_id) = stale_surface {
+                server.delete_surface(surface_id);
+            }
+            if view.surface.is_none() {
+                let (Ok(width), Ok(height)) = (u16::try_from(size.0), u16::try_from(size.1)) else {
+                    return;
+                };
+                server.set_output_dimensions(width, height);
+                let Some(surface_id) = server.create_surface_with_format(width, height, PixelFormat::XRgb) else {
+                    warn!("Could not create the desktop surface");
+                    return;
+                };
+                server.map_surface_to_output(surface_id, 0, 0);
+                view.surface = Some(surface_id);
+                view.unsent = vec![view.canvas.bounds()];
+            }
+            if view.unsent.is_empty() || server.frames_in_flight() >= server.max_frames_in_flight().max(1) {
+                drop(server);
+                self.flush_gfx(&gfx);
+                return;
+            }
+        }
+
+        // Encoding happens outside the graphics pipeline's lock, which the connection also needs.
+        let rects = std::mem::take(&mut view.unsent);
+        let tiles: Vec<(Rect, DesktopTile)> = rects
+            .into_iter()
+            .map(|rect| {
+                let pixels = view.canvas.crop(rect);
+                let tile = match (u16::try_from(rect.width), u16::try_from(rect.height)) {
+                    (Ok(width), Ok(height)) => match encode_planar(&pixels, width, height) {
+                        Some(planar) => DesktopTile::Planar(planar),
+                        None => DesktopTile::Raw(pixels),
+                    },
+                    _ => DesktopTile::Raw(pixels),
+                };
+                (rect, tile)
+            })
+            .collect();
+        let surface_id = view.surface.expect("created above");
+        let timestamp = u32::try_from(self.start.elapsed().as_millis()).unwrap_or(u32::MAX);
+        let mut unsent = Vec::new();
+        {
+            let mut server = gfx.lock().expect("gfx lock");
+            let mut tiles = tiles.into_iter();
+            for (rect, tile) in tiles.by_ref() {
+                let region = ExclusiveRectangle {
+                    left: clamp_u16(rect.x),
+                    top: clamp_u16(rect.y),
+                    right: clamp_u16(rect.x + rect.width),
+                    bottom: clamp_u16(rect.y + rect.height),
+                };
+                let sent = match tile {
+                    DesktopTile::Planar(planar) => server.try_send_planar_region(surface_id, planar, region, timestamp),
+                    DesktopTile::Raw(pixels) => {
+                        server.try_send_uncompressed_region(surface_id, &pixels, region, timestamp)
+                    }
+                };
+                match sent {
+                    Ok(_) => {}
+                    Err(FrameSubmissionError::InvalidFrame) => {
+                        warn!(?rect, "Dropping a desktop rectangle the surface cannot take");
+                    }
+                    Err(_) => {
+                        unsent.push(rect);
+                        break;
+                    }
+                }
+            }
+            unsent.extend(tiles.map(|(rect, _)| rect));
+        }
+        if let Some(view) = &mut self.view {
+            view.unsent = unsent;
+        }
+        self.flush_gfx(&gfx);
+    }
+
     /// Sends the position and content of every changed window the client can show.
     fn flush(&mut self) {
         self.flush_text_input();
+        if self.desktop_mode {
+            self.flush_desktop();
+            return;
+        }
         if !self.rail_ready {
             return;
         }

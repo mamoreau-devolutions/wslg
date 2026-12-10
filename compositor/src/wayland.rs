@@ -44,6 +44,7 @@ use smithay::wayland::selection::data_device::{
     request_data_device_client_selection, set_data_device_focus, set_data_device_selection,
 };
 use smithay::wayland::selection::{SelectionHandler, SelectionSource, SelectionTarget};
+use smithay::wayland::shell::wlr_layer::{LayerSurface, WlrLayerShellState};
 use smithay::wayland::shell::xdg::{
     PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface, XdgShellHandler, XdgShellState,
     XdgToplevelSurfaceData,
@@ -60,6 +61,7 @@ use self::xwayland::FocusTarget;
 use crate::decoration::{TITLE_HEIGHT, TitleHit};
 use crate::{ClipboardContent, ClipboardKind, CursorShape, Extents, InputEvent, Rect, WindowEvent, WindowShow};
 
+mod layer;
 mod text_input;
 mod unicode;
 mod xwayland;
@@ -256,6 +258,7 @@ struct State {
     display_handle: DisplayHandle,
     compositor_state: CompositorState,
     xdg_shell_state: XdgShellState,
+    layer_shell_state: WlrLayerShellState,
     shm_state: ShmState,
     data_device_state: DataDeviceState,
     /// The text type of the selection a Linux app set, if it offers text.
@@ -271,8 +274,11 @@ struct State {
     /// Windows from the bottom up; the last one is on top. A toplevel's pop-ups stay above it.
     stack: Vec<WlSurface>,
     pointer_location: Point<f64, Logical>,
-    /// Where maximized windows go and pop-ups are kept: the client's desktop minus its taskbar.
+    /// Where maximized windows go and pop-ups are kept: the client's desktop minus its taskbar, or
+    /// on a desktop, the desktop minus the panels' exclusive zones.
     work_area: Rectangle<i32, Logical>,
+    /// The client's work area in logical pixels, which is the work area with RemoteApp.
+    client_area: Rectangle<i32, Logical>,
     /// The client's desktop, which the output matches and fullscreen windows cover.
     desktop: Rectangle<i32, Logical>,
     /// The client's monitors when it has several, in client pixels.
@@ -358,6 +364,8 @@ enum Role {
         surface: X11Surface,
         popup: bool,
     },
+    /// A layer-shell surface: a panel, wallpaper, launcher or notification.
+    Layer(LayerSurface),
 }
 
 struct Window {
@@ -408,7 +416,7 @@ impl Window {
     fn toplevel(&self) -> Option<&ToplevelSurface> {
         match &self.role {
             Role::Toplevel(toplevel) => Some(toplevel),
-            Role::Popup { .. } | Role::X11 { .. } => None,
+            Role::Popup { .. } | Role::X11 { .. } | Role::Layer(_) => None,
         }
     }
 }
@@ -437,6 +445,7 @@ pub(crate) fn run(
 
     let compositor_state = CompositorState::new::<State>(&display_handle);
     let xdg_shell_state = XdgShellState::new::<State>(&display_handle);
+    let layer_shell_state = WlrLayerShellState::new::<State>(&display_handle);
     let shm_state = ShmState::new::<State>(&display_handle, vec![]);
     let data_device_state = DataDeviceState::new::<State>(&display_handle);
     let xwayland_shell_state = XWaylandShellState::new::<State>(&display_handle);
@@ -508,6 +517,7 @@ pub(crate) fn run(
         display_handle,
         compositor_state,
         xdg_shell_state,
+        layer_shell_state,
         shm_state,
         data_device_state,
         selection_mime: None,
@@ -520,6 +530,7 @@ pub(crate) fn run(
         stack: Vec::new(),
         pointer_location: (0.0, 0.0).into(),
         work_area: Rectangle::new((0, 0).into(), (1920, 1080).into()),
+        client_area: Rectangle::new((0, 0).into(), (1920, 1080).into()),
         desktop: Rectangle::new((0, 0).into(), (1920, 1080).into()),
         client_monitors: Vec::new(),
         left_button_down: false,
@@ -580,6 +591,7 @@ pub(crate) fn run(
 impl State {
     /// Tells the RDP side how windows stack, when that changed.
     fn send_stack(&mut self) {
+        self.restack();
         let ids: Vec<u32> = self
             .stack
             .iter()
@@ -845,14 +857,16 @@ impl State {
                 self.client_monitors = monitors;
                 self.apply_desktop();
                 self.shift_x11_windows(previous);
+                // With RemoteApp, layer surfaces go on the primary monitor.
+                self.arrange_layers();
             }
             InputEvent::Desktop { width, height } => {
                 self.client_desktop = (width, height);
                 self.apply_desktop();
                 if self.desktop_mode {
+                    // Maximized windows follow the work area.
                     self.client_work_area = (0, 0, width, height);
                     self.apply_work_area();
-                    self.refit_maximized();
                 }
             }
             InputEvent::DesktopMode { enabled } => {
@@ -1017,6 +1031,7 @@ impl State {
             Some(Role::X11 { surface, .. }) => {
                 let _ = surface.close();
             }
+            Some(Role::Layer(layer)) => layer.send_close(),
             None => {}
         }
     }
@@ -1060,7 +1075,7 @@ impl State {
         self.send_cursor();
     }
 
-    /// The client's work area in logical pixels.
+    /// The client's work area in logical pixels, and the work area from it.
     fn apply_work_area(&mut self) {
         let scale = self.events.scale();
         let (x, y, width, height) = self.client_work_area;
@@ -1069,12 +1084,13 @@ impl State {
             to_i32(crate::scale::down_size(width, scale)),
             to_i32(crate::scale::down_size(height, scale)),
         );
-        self.work_area = Rectangle::new((x, y).into(), (width, height).into());
-        debug!(work_area = ?self.work_area, "Client work area");
+        self.client_area = Rectangle::new((x, y).into(), (width, height).into());
+        debug!(client_area = ?self.client_area, "Client work area");
+        self.arrange_layers();
     }
 
-    /// Fits maximized windows to the work area again, after a desktop was resized. They keep the
-    /// size they go back to when restored.
+    /// Fits maximized windows to the work area again, after a desktop was resized or a panel
+    /// came or went. They keep the size they go back to when restored.
     fn refit_maximized(&mut self) {
         let maximized: Vec<WlSurface> = self
             .windows
@@ -1152,9 +1168,10 @@ impl State {
                     window.y = desktop.loc.y;
                     let _ = x11.configure(Rectangle::new(desktop.loc + offset, desktop.size));
                 }
-                Role::Popup { .. } => {}
+                Role::Popup { .. } | Role::Layer(_) => {}
             }
         }
+        self.arrange_layers();
     }
 
     /// Loads the keymap of the client's keyboard layout.
@@ -1333,6 +1350,11 @@ impl State {
             return;
         }
         let root = self.root_of(surface);
+        // A layer surface keeps its place in its layer, and leaves the active window be.
+        if let Some(layer) = self.layer_of(&root) {
+            self.focus_layer(&layer, surface, serial);
+            return;
+        }
         let stack = std::mem::take(&mut self.stack);
         let (family, others): (Vec<_>, Vec<_>) = stack
             .into_iter()
@@ -1789,8 +1811,13 @@ impl State {
         };
         let parent_origin = window_geometry(parent).map(|geometry| geometry.loc).unwrap_or_default();
         // The target area, relative to the parent's window geometry like the positioner: the work
-        // area of the monitor the window is on.
-        let (mut target, _) = self.window_areas(&self.root_of(parent));
+        // area of the monitor the window is on, or for a panel's menus, the output it is on.
+        let root = self.root_of(parent);
+        let mut target = if self.layer_of(&root).is_some() {
+            self.layer_output()
+        } else {
+            self.window_areas(&root).0
+        };
         target.loc.x -= parent_window.x + parent_origin.x;
         target.loc.y -= parent_window.y + parent_origin.y;
         positioner.get_unconstrained_geometry(target)
@@ -1989,6 +2016,29 @@ impl State {
         })
     }
 
+    /// Places a new pop-up of `parent`, a window here, and tracks it.
+    fn add_popup(&mut self, surface: PopupSurface, parent: WlSurface, positioner: PositionerState) {
+        let geometry = self.constrain_popup(&parent, positioner);
+        surface.with_pending_state(|state| {
+            state.geometry = geometry;
+            state.positioner = positioner;
+        });
+        let _ = surface.send_configure();
+
+        let wl_surface = surface.wl_surface().clone();
+        self.new_window(
+            &wl_surface,
+            Role::Popup { popup: surface, parent },
+            String::new(),
+            0,
+            0,
+            None,
+        );
+        self.update_popup_position(&wl_surface);
+        // Pop-ups open above their parent, not necessarily with the keyboard.
+        self.stack.push(wl_surface);
+    }
+
     /// Tracks a new window. An X11 pop-up names the window it belongs to in `x11_parent`.
     fn new_window(&mut self, surface: &WlSurface, role: Role, title: String, x: i32, y: i32, x11_parent: Option<u32>) {
         let id = self.next_window_id;
@@ -1997,6 +2047,8 @@ impl State {
             Role::Toplevel(_) => (None, false),
             Role::Popup { parent, .. } => (self.windows.get(parent).map(|window| window.id), true),
             Role::X11 { popup, .. } => (x11_parent, *popup),
+            // Without a frame or a taskbar button.
+            Role::Layer(_) => (None, true),
         };
         let decorated = matches!(&role, Role::X11 { surface, popup: false } if xwayland::wants_title_bar(surface));
         debug!(id, %title, x, y, ?parent, popup, surface = ?surface.id(), "New window");
@@ -2702,6 +2754,15 @@ impl CompositorHandler for State {
         }
         let unmapped = matches!(buffer, BufferChange::Removed);
         let buffer = buffer.into_buffer();
+        // A layer surface is configured in reply to its first commit, which says where it goes.
+        let layer = self.layer_of(surface);
+        if let Some(layer) = &layer
+            && !unmapped
+            && !layer::configured(surface)
+        {
+            self.arrange_layers();
+            layer.send_configure();
+        }
 
         let Some(window) = self.windows.get_mut(surface) else {
             // The drag icon moves by the offsets it commits.
@@ -2755,6 +2816,8 @@ impl CompositorHandler for State {
             Role::Popup { .. } => true,
             // X11 windows report title and position through the window manager.
             Role::X11 { .. } => false,
+            // Layer surfaces are placed by what they commit.
+            Role::Layer(_) => false,
         };
 
         let scale = self.events.scale();
@@ -2779,6 +2842,10 @@ impl CompositorHandler for State {
             if let Some(window) = self.windows.remove(surface) {
                 self.refocus_after(surface, &window);
                 self.windows.insert(surface.clone(), window);
+            }
+            if layer.is_some() {
+                // A hidden panel gives its zone back.
+                self.arrange_layers();
             }
             return;
         }
@@ -2822,6 +2889,7 @@ impl CompositorHandler for State {
         let Some(window) = self.windows.get_mut(surface) else {
             return;
         };
+        let mut shown = false;
         if let Some((width, height, pixels, whole, extents)) = content {
             // The window's own size is in logical pixels.
             let size = (
@@ -2835,6 +2903,7 @@ impl CompositorHandler for State {
             };
             (window.width, window.height) = size;
             let first = !std::mem::replace(&mut window.placed, true);
+            shown = first;
             let parent = window.transient_for.clone();
             // A dialog opens over its parent once its size is known, and any window inside the
             // work area as far as it fits.
@@ -2882,6 +2951,13 @@ impl CompositorHandler for State {
         }
         if is_popup {
             self.update_popup_position(surface);
+        }
+        if let Some(layer) = &layer {
+            // What it asks for may have changed, and once shown, it reserves its zone.
+            self.arrange_layers();
+            if shown && Self::layer_grabs_keyboard(layer) {
+                self.focus_layer(layer, surface, SERIAL_COUNTER.next_serial());
+            }
         }
         // A window dragged out of being maximized moves once drawn at its normal size, if the
         // button is still down.
@@ -2932,37 +3008,16 @@ impl XdgShellHandler for State {
     }
 
     fn new_popup(&mut self, surface: PopupSurface, positioner: PositionerState) {
-        let Some(parent) = surface
-            .get_parent_surface()
-            .filter(|parent| self.windows.contains_key(parent))
-        else {
-            // A pop-up of something that is not a window here cannot be placed.
-            debug!("Ignoring a pop-up without a known parent");
-            let _ = surface.send_configure();
-            return;
-        };
-        let geometry = self.constrain_popup(&parent, positioner);
-        surface.with_pending_state(|state| {
-            state.geometry = geometry;
-            state.positioner = positioner;
-        });
-        let _ = surface.send_configure();
-
-        let wl_surface = surface.wl_surface().clone();
-        self.new_window(
-            &wl_surface,
-            Role::Popup {
-                popup: surface,
-                parent: parent.clone(),
-            },
-            String::new(),
-            0,
-            0,
-            None,
-        );
-        self.update_popup_position(&wl_surface);
-        // Pop-ups open above their parent, not necessarily with the keyboard.
-        self.stack.push(wl_surface);
+        match surface.get_parent_surface() {
+            Some(parent) if self.windows.contains_key(&parent) => self.add_popup(surface, parent, positioner),
+            // A layer surface's pop-up gets its parent afterwards.
+            None => debug!("A pop-up waits for its parent"),
+            Some(_) => {
+                // A pop-up of something that is not a window here cannot be placed.
+                debug!("Ignoring a pop-up without a known parent");
+                let _ = surface.send_configure();
+            }
+        }
     }
 
     fn grab(&mut self, surface: PopupSurface, _seat: wl_seat::WlSeat, serial: Serial) {

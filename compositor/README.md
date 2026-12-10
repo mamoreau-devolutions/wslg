@@ -49,6 +49,13 @@ section of `%USERPROFILE%\.wslgconfig`. It takes the same Wayland socket, vsock 
   from. The client's alternate shell, if it names one, is run at connection. The desktop follows
   the size of the client's window (Display Control, MS-RDPEDISP, through a
   Deactivation-Reactivation Sequence), and maximized windows follow it.
+- **Layer shell** (wlr-layer-shell): panels, docks, launchers, wallpapers and notifications are
+  frameless windows placed by their anchors and margins, and stay in their layer: background and
+  bottom below windows, top above them (under fullscreen windows), overlay above all. On a
+  desktop, panels' exclusive zones are left out of the work area, so windows open and maximize
+  beside them. Clicking a layer surface gives it the keyboard only if it asks for it, and one that
+  asks for all of it above windows gets it when it shows. With RemoteApp they are placed on the
+  client's primary monitor and reserve nothing, as the client has its own taskbar.
 - **Launching**: a RAIL Execute request runs its program through the shell, in the system distro,
   as Weston does.
 - **X11 apps** (`--xwayland`, which WSLGd passes): Xwayland runs rootless with Smithay's window
@@ -90,7 +97,10 @@ display may sleep (RAIL Power Display Request); input wakes it.
 - The IME composition window at the caret of X11 apps: they report no caret, so the client
   composes where its input method puts it.
 - In desktop mode: more than one monitor (the desktop takes the primary one of a client's
-  layout); a launcher or taskbar.
+  layout); a taskbar of windows, as panels cannot list or activate windows without the
+  foreign-toplevel protocol.
+- A layer surface that asks for the keyboard exclusively gets it when it shows, but other windows
+  can still take it back.
 
 ## Options
 

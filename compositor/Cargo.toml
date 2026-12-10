@@ -26,6 +26,7 @@ ironrdp-core = { git = "https://github.com/Devolutions/IronRDP", rev = "40bc310e
 ironrdp-svc = { git = "https://github.com/Devolutions/IronRDP", rev = "40bc310e1cf5e7cd4250b15d9e5eb8e9ce38d0f5" }
 ironrdp-dvc = { git = "https://github.com/Devolutions/IronRDP", rev = "40bc310e1cf5e7cd4250b15d9e5eb8e9ce38d0f5" }
 ironrdp-egfx = { git = "https://github.com/Devolutions/IronRDP", rev = "40bc310e1cf5e7cd4250b15d9e5eb8e9ce38d0f5" }
+ironrdp-displaycontrol = { git = "https://github.com/Devolutions/IronRDP", rev = "40bc310e1cf5e7cd4250b15d9e5eb8e9ce38d0f5" }
 ironrdp-rail = { git = "https://github.com/Devolutions/IronRDP", rev = "40bc310e1cf5e7cd4250b15d9e5eb8e9ce38d0f5" }
 ironrdp-graphics = { git = "https://github.com/Devolutions/IronRDP", rev = "40bc310e1cf5e7cd4250b15d9e5eb8e9ce38d0f5" }
 ironrdp-cliprdr = { git = "https://github.com/Devolutions/IronRDP", rev = "40bc310e1cf5e7cd4250b15d9e5eb8e9ce38d0f5" }

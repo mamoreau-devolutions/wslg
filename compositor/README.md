@@ -46,7 +46,9 @@ section of `%USERPROFILE%\.wslgconfig`. It takes the same Wayland socket, vsock 
   instead of RemoteApp windows: the compositor stacks the windows over a plain background, sends
   the changed areas through the graphics pipeline, and moves and resizes windows itself. The
   topmost window is the active one; minimizing is turned off, as there is no taskbar to restore
-  from. The client's alternate shell, if it names one, is run at connection.
+  from. The client's alternate shell, if it names one, is run at connection. The desktop follows
+  the size of the client's window (Display Control, MS-RDPEDISP, through a
+  Deactivation-Reactivation Sequence), and maximized windows follow it.
 - **Launching**: a RAIL Execute request runs its program through the shell, in the system distro,
   as Weston does.
 - **X11 apps** (`--xwayland`, which WSLGd passes): Xwayland runs rootless with Smithay's window
@@ -87,8 +89,8 @@ display may sleep (RAIL Power Display Request); input wakes it.
 
 - The IME composition window at the caret of X11 apps: they report no caret, so the client
   composes where its input method puts it.
-- In desktop mode: resizing the desktop with the client (Display Control), which makes
-  ironrdp-viewer reconnect once; more than one monitor; a launcher or taskbar.
+- In desktop mode: more than one monitor (the desktop takes the primary one of a client's
+  layout); a launcher or taskbar.
 
 ## Options
 

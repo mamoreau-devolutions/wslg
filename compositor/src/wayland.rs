@@ -852,6 +852,7 @@ impl State {
                 if self.desktop_mode {
                     self.client_work_area = (0, 0, width, height);
                     self.apply_work_area();
+                    self.refit_maximized();
                 }
             }
             InputEvent::DesktopMode { enabled } => {
@@ -1070,6 +1071,28 @@ impl State {
         );
         self.work_area = Rectangle::new((x, y).into(), (width, height).into());
         debug!(work_area = ?self.work_area, "Client work area");
+    }
+
+    /// Fits maximized windows to the work area again, after a desktop was resized. They keep the
+    /// size they go back to when restored.
+    fn refit_maximized(&mut self) {
+        let maximized: Vec<WlSurface> = self
+            .windows
+            .iter()
+            .filter(|(_, window)| window.show == WindowShow::Maximized)
+            .map(|(surface, _)| surface.clone())
+            .collect();
+        for surface in maximized {
+            let Some(window) = self.windows.get_mut(&surface) else {
+                continue;
+            };
+            let restore = window.restore.take();
+            window.show = WindowShow::Normal;
+            self.set_show(&surface, WindowShow::Maximized);
+            if let Some(window) = self.windows.get_mut(&surface) {
+                window.restore = restore;
+            }
+        }
     }
 
     /// Makes the output the client's desktop, at the output scale, which fullscreen windows

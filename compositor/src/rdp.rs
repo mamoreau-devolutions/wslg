@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -106,6 +107,8 @@ pub(crate) async fn run(
         width: 1920,
         height: 1080,
     }));
+    let desktop_mode = Arc::new(AtomicBool::new(false));
+    let reactivating = Arc::new(AtomicBool::new(false));
 
     let mut server = RdpServer::builder()
         .with_addr(([0, 0, 0, 0], 3389))
@@ -119,7 +122,10 @@ pub(crate) async fn run(
             input: input.clone(),
             gfx: Arc::clone(&gfx),
             pointer: Arc::new(tokio::sync::Mutex::new(pointer_rx)),
+            updates: pointer_tx.clone(),
             redraw: redraw_tx,
+            desktop_mode: Arc::clone(&desktop_mode),
+            reactivating: Arc::clone(&reactivating),
         })
         .with_remote_app(Some(RemoteAppCapabilities {
             rail: Rail {
@@ -137,6 +143,7 @@ pub(crate) async fn run(
         .with_connection_handler(Some(Box::new(Connection {
             input: input.clone(),
             connected: connected_tx,
+            desktop_mode,
         })))
         .with_static_channel_factory(Box::new(RailFactory { events: rail_tx }))
         .with_dynamic_channel_factory(Box::new(text_input.clone()))
@@ -166,6 +173,7 @@ pub(crate) async fn run(
         Session {
             launch_env,
             activity,
+            reactivating,
             ..Session::new(
                 events,
                 gfx,
@@ -273,6 +281,8 @@ struct Connected {
 struct Connection {
     input: InputSender,
     connected: UnboundedSender<Connected>,
+    /// Shared with the display, which resizes the desktop only for a desktop client.
+    desktop_mode: Arc<AtomicBool>,
 }
 
 impl ConnectionHandler for Connection {
@@ -281,6 +291,7 @@ impl ConnectionHandler for Connection {
             .client_info_flags
             .contains(ironrdp_pdu::rdp::client_info::ClientInfoFlags::RAIL);
         info!(remote_app, "Client connected");
+        self.desktop_mode.store(!remote_app, Ordering::Release);
         let _ = self.input.send(InputEvent::DesktopMode { enabled: !remote_app });
         let _ = self.connected.send(Connected {
             remote_app,
@@ -326,8 +337,40 @@ struct Display {
     gfx: Arc<Mutex<Option<GfxServerHandle>>>,
     /// Pointer shapes from the session.
     pointer: Arc<tokio::sync::Mutex<UnboundedReceiver<DisplayUpdate>>>,
+    /// Where a desktop resize goes, after the pointer shapes already queued.
+    updates: UnboundedSender<DisplayUpdate>,
     /// Where the session learns that a desktop client wants its screen drawn again.
-    redraw: UnboundedSender<()>,
+    redraw: UnboundedSender<Redraw>,
+    /// Whether the client has a desktop, which it can resize, rather than RemoteApp windows.
+    desktop_mode: Arc<AtomicBool>,
+    /// Set from a resize until the client is active again; the session sends no graphics meanwhile.
+    reactivating: Arc<AtomicBool>,
+}
+
+/// Why a desktop client's screen is drawn again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Redraw {
+    /// The client asked for an area again.
+    Area,
+    /// The client is active, at first or after a resize; its graphics pipeline starts over.
+    Activated,
+}
+
+/// The desktop size for the monitor layout a client asks for: its primary monitor, or its first
+/// one, as the desktop shows one monitor. `None` for a layout without monitors.
+///
+/// Each monitor is `(primary, width, height)`; sizes are clamped to what an RDP desktop takes.
+fn layout_size(monitors: impl IntoIterator<Item = (bool, u32, u32)>) -> Option<DesktopSize> {
+    let monitors: Vec<_> = monitors.into_iter().collect();
+    let &(_, width, height) = monitors
+        .iter()
+        .find(|(primary, ..)| *primary)
+        .or_else(|| monitors.first())?;
+    let clamp = |value: u32| u16::try_from(value.clamp(200, 8192)).expect("at most 8192");
+    Some(DesktopSize {
+        width: clamp(width),
+        height: clamp(height),
+    })
 }
 
 #[async_trait::async_trait]
@@ -347,14 +390,46 @@ impl RdpServerDisplay for Display {
 
     async fn updates(&mut self, ctx: DisplayContext) -> ServerResult<Box<dyn RdpServerDisplayUpdates>> {
         *self.gfx.lock().expect("gfx handle lock") = ctx.gfx_handle.clone();
+        // Called again once a resize's Deactivation-Reactivation Sequence is done.
+        self.reactivating.store(false, Ordering::Release);
+        let _ = self.redraw.send(Redraw::Activated);
         Ok(Box::new(PointerUpdates {
             pointer: Arc::clone(&self.pointer),
         }))
     }
 
+    /// Resizes a desktop to the client's new monitor layout ([MS-RDPEDISP] 2.2.2.2), through a
+    /// Deactivation-Reactivation Sequence, which is how clients learn the new size. RemoteApp
+    /// windows follow the client's work area instead.
+    ///
+    /// [MS-RDPEDISP]: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpedisp
+    fn request_layout(&mut self, layout: ironrdp_displaycontrol::pdu::DisplayControlMonitorLayout) {
+        if !self.desktop_mode.load(Ordering::Acquire) {
+            debug!(?layout, "Ignoring a monitor layout for RemoteApp");
+            return;
+        }
+        let monitors = layout.monitors().iter().map(|monitor| {
+            let (width, height) = monitor.dimensions();
+            (monitor.is_primary(), width, height)
+        });
+        let Some(size) = layout_size(monitors) else {
+            warn!(?layout, "Ignoring a monitor layout without monitors");
+            return;
+        };
+        info!(width = size.width, height = size.height, "Resizing the desktop");
+        // Before the size changes, so that the session does not draw the new size on the old desktop.
+        self.reactivating.store(true, Ordering::Release);
+        *self.size.lock().expect("desktop size lock") = size;
+        let _ = self.input.send(InputEvent::Desktop {
+            width: u32::from(size.width),
+            height: u32::from(size.height),
+        });
+        let _ = self.updates.send(DisplayUpdate::Resize(size));
+    }
+
     fn request_redraw(&mut self, area: ironrdp_pdu::geometry::InclusiveRectangle) {
         debug!(?area, "Client asked for the desktop again");
-        let _ = self.redraw.send(());
+        let _ = self.redraw.send(Redraw::Area);
     }
 }
 
@@ -554,7 +629,7 @@ struct Receivers {
     redirection: UnboundedReceiver<GfxRedirEvent>,
     text_input_replies: UnboundedReceiver<()>,
     connected: UnboundedReceiver<Connected>,
-    redraw: UnboundedReceiver<()>,
+    redraw: UnboundedReceiver<Redraw>,
 }
 
 /// A move or resize the client performs locally ([MS-RDPERP] 1.3.2.5).
@@ -628,6 +703,10 @@ struct Session {
     desktop_mode: bool,
     /// The desktop drawn for a desktop client.
     view: Option<DesktopView>,
+    /// Set while the client resizes its desktop, when it takes no graphics.
+    reactivating: Arc<AtomicBool>,
+    /// Whether the client is active again, with a graphics pipeline that has to be reset.
+    reset_view: bool,
 }
 
 impl Session {
@@ -692,6 +771,8 @@ impl Session {
             text_input_area: None,
             desktop_mode: false,
             view: None,
+            reactivating: Arc::new(AtomicBool::new(false)),
+            reset_view: false,
         }
     }
 
@@ -730,11 +811,14 @@ impl Session {
                 Some(event) = redirection.recv() => self.on_redirection_event(event),
                 Some(()) = text_input_replies.recv() => self.text_input.flush(&self.events),
                 Some(event) = connected.recv() => self.on_connected(event),
-                Some(()) = redraw.recv() => {
-                    if let Some(view) = &mut self.view {
-                        view.unsent = vec![view.canvas.bounds()];
+                Some(reason) = redraw.recv() => match reason {
+                    Redraw::Area => {
+                        if let Some(view) = &mut self.view {
+                            view.unsent = vec![view.canvas.bounds()];
+                        }
                     }
-                }
+                    Redraw::Activated => self.reset_view = true,
+                },
                 _ = tick.tick() => {
                     self.end_stale_move_size();
                     self.update_display_power();
@@ -1463,14 +1547,21 @@ impl Session {
         let Some(gfx) = self.gfx() else {
             return;
         };
-        if !gfx.lock().expect("gfx lock").is_ready() {
+        if self.reactivating.load(Ordering::Acquire) || !gfx.lock().expect("gfx lock").is_ready() {
             return;
         }
         let desktop = *self.desktop.lock().expect("desktop size lock");
         let size = (u32::from(desktop.width), u32::from(desktop.height));
-        let mut stale_surface = None;
-        if self.view.as_ref().is_some_and(|view| view.canvas.size() != size) {
-            stale_surface = self.view.take().and_then(|view| view.surface);
+        // A view the client may no longer have, after a resize, is drawn again from scratch on a
+        // reset graphics pipeline.
+        let reset = std::mem::take(&mut self.reset_view);
+        let mut stale_view = false;
+        if self
+            .view
+            .as_ref()
+            .is_some_and(|view| reset || view.canvas.size() != size)
+        {
+            stale_view = self.view.take().is_some_and(|view| view.surface.is_some());
         }
         let Self {
             windows,
@@ -1560,14 +1651,17 @@ impl Session {
 
         {
             let mut server = gfx.lock().expect("gfx lock");
-            if let Some(surface_id) = stale_surface {
-                server.delete_surface(surface_id);
-            }
             if view.surface.is_none() {
                 let (Ok(width), Ok(height)) = (u16::try_from(size.0), u16::try_from(size.1)) else {
                     return;
                 };
-                server.set_output_dimensions(width, height);
+                if stale_view {
+                    // Deletes the old surface and gives the client the new output size (Reset
+                    // Graphics, [MS-RDPEGFX] 2.2.2.14).
+                    server.resize(width, height);
+                } else {
+                    server.set_output_dimensions(width, height);
+                }
                 let Some(surface_id) = server.create_surface_with_format(width, height, PixelFormat::XRgb) else {
                     warn!("Could not create the desktop surface");
                     return;
@@ -2797,6 +2891,17 @@ fn title_order(id: u32, window: &Window) -> WindowingOrder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The desktop shows one monitor: the primary one, wherever it is in the layout, or else the
+    // first; sizes outside 200 to 8192 (MS-RDPEDISP 2.2.2.2.1) are clamped.
+    #[test]
+    fn layout_size_takes_the_primary_monitor() {
+        let size = |monitors: &[(bool, u32, u32)]| layout_size(monitors.iter().copied()).map(|s| (s.width, s.height));
+        assert_eq!(size(&[(false, 1280, 720), (true, 1600, 900)]), Some((1600, 900)));
+        assert_eq!(size(&[(false, 1280, 720), (false, 1600, 900)]), Some((1280, 720)));
+        assert_eq!(size(&[(true, 100, 9000)]), Some((200, 8192)));
+        assert_eq!(size(&[]), None);
+    }
 
     #[test]
     fn planar_frames_decode_to_the_window_colors() {

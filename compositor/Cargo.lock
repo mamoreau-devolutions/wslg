@@ -4399,6 +4399,7 @@ dependencies = [
  "ironrdp-acceptor",
  "ironrdp-cliprdr",
  "ironrdp-core",
+ "ironrdp-displaycontrol",
  "ironrdp-dvc",
  "ironrdp-egfx",
  "ironrdp-gfxredir",

@@ -474,14 +474,14 @@ fn button_code(button: ironrdp_server::MouseButton) -> Option<u32> {
 impl RdpServerInputHandler for Input {
     fn keyboard(&mut self, event: KeyboardEvent) {
         match event {
-            KeyboardEvent::Pressed { code, extended } => self.send(InputEvent::Key {
+            KeyboardEvent::Pressed { code, extended, .. } => self.send(InputEvent::Key {
                 code,
                 extended,
                 pressed: true,
             }),
             KeyboardEvent::UnicodePressed(code) => self.send(InputEvent::Unicode { code, pressed: true }),
             KeyboardEvent::UnicodeReleased(code) => self.send(InputEvent::Unicode { code, pressed: false }),
-            KeyboardEvent::Released { code, extended } => self.send(InputEvent::Key {
+            KeyboardEvent::Released { code, extended, .. } => self.send(InputEvent::Key {
                 code,
                 extended,
                 pressed: false,
